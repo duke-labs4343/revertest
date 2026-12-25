@@ -242,6 +242,11 @@ def test_layout(repo, before, after, same):
     assert bool(plan.probes) is not same
 
 
+def test_spaces_matter_inside_a_long_string(repo):
+    plan = plan_for(repo, "m.js", "f(`\n  a: b\n`);\n", "f(`\n    a: b\n`);\n")
+    assert len(plan.probes) == 1
+
+
 def test_line_breaks_matter_next_to_a_preprocessor(repo):
     plan = plan_for(repo, "m.c", "#define A 1\nint b;\n", "#define A 1 int b;\n")
     assert len(plan.probes) == 1

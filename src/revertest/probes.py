@@ -88,7 +88,7 @@ def plan_file(plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]) 
             probes, reason = _probe_python(file, content, hunk, hunks, functions)
         elif classify.only_comments(file.path, [*hunk.old_lines, *hunk.new_lines]):
             probes, reason = [], "comments or blank lines"
-        elif classify.uses_braces(file.path) and brace_source.same_code(hunk, file.path):
+        elif classify.uses_braces(file.path) and brace_source.same_code(content, hunk, file.path):
             probes, reason = [], "comments, layout or types"
         elif lang:
             probes, reason = _probe_braces(file, content, hunk, hunks, lang)

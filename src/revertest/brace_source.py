@@ -243,10 +243,13 @@ TYPE_STATEMENT = re.compile(
 )
 
 
-def same_code(hunk: Hunk, path: str) -> bool:
+def same_code(content: bytes, hunk: Hunk, path: str) -> bool:
     """True if a change only moves code around on its lines, or only touches comments."""
     if any(line.lstrip().startswith(b"#") for line in (*hunk.old_lines, *hunk.new_lines)):
         return False  # a line break ends a C preprocessor directive
+    above = b"".join(split_lines(content)[: hunk.new_index])
+    if above.count(b"`") % 2 or above.count(b'"""') % 2:
+        return False  # spaces matter inside a string
     lang = language(path)
     return _tokens(hunk.old_lines, lang) == _tokens(hunk.new_lines, lang)
 
@@ -388,7 +391,8 @@ def _mentions(
         if match["dot"]:
             members.append(name)
             continue
-        first, _ = name not in seen, seen.add(name)
+        first = name not in seen
+        seen.add(name)
         if not (first and name in declared):
             mentions.append((name, first and name in assigned))
     return mentions, members
