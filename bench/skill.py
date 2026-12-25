@@ -39,6 +39,7 @@ class Relay(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body["reasoning_effort"] = "medium"  # as in `revertest prove`
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         data = json.dumps(body, ensure_ascii=False).encode()
@@ -140,7 +141,7 @@ def run_case(case: dict, folder: Path, relay: ThreadingHTTPServer) -> dict:
     before = relay.left, relay.requests, relay.tokens_in, relay.tokens_out
     grok = ["setpriv", "--no-new-privs", "--", "grok", "-p", prompt, "-m", "live", "--yolo"]
     try:
-        done = sh([*grok, "--effort", "medium", "--max-turns", str(TURNS)], timeout=MINUTES * 60)
+        done = sh([*grok, "--max-turns", str(TURNS)], timeout=MINUTES * 60)
         answer, code = done.stdout, done.returncode
     except subprocess.TimeoutExpired as error:
         answer, code = (error.stdout or b"").decode(), "timeout"
