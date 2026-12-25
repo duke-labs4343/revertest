@@ -170,7 +170,7 @@ forks, and the report ends up on the summary page of the run.
   with:
     fetch-depth: 0
 # Install your project and its test tools here, as in your other jobs.
-- uses: duke-labs4343/revertest@v0.2.0
+- uses: duke-labs4343/revertest@main
   with:
     test: python -m pytest -q -x
 ```
