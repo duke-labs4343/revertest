@@ -1,63 +1,89 @@
 # revertest
 
-Your pull request is green. Which of its changes would the tests miss?
+[![CI](https://github.com/duke-labs4343/revertest/actions/workflows/ci.yml/badge.svg)](https://github.com/duke-labs4343/revertest/actions/workflows/ci.yml)
 
-revertest undoes each change in a branch, one at a time, and runs the tests again. If they still
-pass, no test notices that change. It can then ask Grok to write the missing test, and it accepts
-the answer only if the test passes with the change and fails without it.
+Your tests pass. Which parts of the change would they miss?
 
-```console
-$ revertest check main --test "python -m unittest"
+revertest undoes each part of a change, one at a time, and runs the tests again. If they still pass,
+nothing checks that part. Then Grok writes the missing test, and revertest accepts it only if it
+passes with the change and fails without it.
 
-UNNOTICED: the tests still pass with this undone
+![Undoing each part of a commit in gorilla/mux. The tests notice four of the five new methods.](docs/demo.gif)
 
-  shop.py:15-19  empty the new function shipping()
-    +def shipping(amount):
-    +    """Orders of 100 or more ship for free."""
-    +    if amount >= 100:
-    +        return 0
-    +    return 8
+This matters most when an AI wrote both the code and the tests. "Done, and all tests pass" is easy
+to say, and it does not show that the tests check anything.
 
-3 of 4 probed changes are noticed by the tests (1 unnoticed).
+## Use it in Grok Build
+
+```sh
+grok plugin install duke-labs4343/revertest --trust
 ```
 
-A coverage report shows most of `shipping()` as covered, because a test calls it. That test never
-looks at the result.
+Then type `/revertest` on a branch. Grok finds the parts that nothing checks, writes tests for them,
+and has to show with a second run that each test really notices its part. It leaves out gaps that
+need no test, and says which ones.
+
+I tried that with `grok-4.7` on three commits. One of them is xAI's own
+[client for realtime voice](https://github.com/xai-org/xai-sdk-ts/commit/c3f6966), with 45 parts to
+check. The tests missed four. Grok wrote a test for the one that matters, a timer that could keep a
+program from ending, and explained why the other three need none.
+[What it did, step by step](docs/plugin-run.md)
 
 ## On real code
 
-structlog [fixed a bug](https://github.com/hynek/structlog/commit/ba04ac2) where async log calls
-reported the wrong thread. The change comes with a good test, for `ainfo()`:
+xAI's Python SDK [lets a video have a last frame and keyframes](https://github.com/xai-org/xai-sdk-python/commit/dbe16ef)
+since September. The change comes with good tests, for `generate()` and `prepare()`. There is a
+third method that takes the same arguments:
 
 ```console
-$ revertest check ba04ac2~1 --head ba04ac2 --test "PYTHONPATH=src python -m pytest -q -x tests"
+$ revertest check dbe16ef~1 --head dbe16ef --test "PYTHONPATH=src python -m pytest -q -x -n 10 tests"
 
 UNNOTICED: the tests still pass with this undone
-
-  src/structlog/_native.py:64-67  remove 4 lines, together with the changes at 78
-    +    # Capture thread-specific info before handing off to the executor.
-    +    thread_token = _ASYNC_CALLING_THREAD.set(
-    +        (threading.get_ident(), threading.current_thread().name)
-    +    )
-    +        _ASYNC_CALLING_THREAD.reset(thread_token)
 ...
-11 of 18 probed changes are noticed by the tests (6 unnoticed, 1 inconclusive).
+  src/xai_sdk/sync/video.py:256-258  remove 3 lines
+    +            last_frame_url=last_frame_url,
+    +            last_frame_file_id=last_frame_file_id,
+    +            keyframes=keyframes,
 ```
 
-These lines fix the same bug in `aexception()`. If they got lost later, that call would report
-`asyncio_0` instead of `MainThread` again, and no test would fail. Running both versions by hand
-confirmed it.
+These lines are in `start()`. If they got lost, it would accept a last frame and ignore it, and no
+test would fail. `revertest prove` gave this gap to Grok, and got a test that holds up. Its first
+half:
 
-[The field notes](docs/field-notes.md) have the results for 76 commits of 18 projects, and what
-revertest got wrong along the way. In one of them, Rust's `log`, the untested part sat right next to
-a real bug, which the maintainers found and fixed the same day.
+```python
+def test_start_passes_last_frame_and_keyframes(client: Client):
+    server.clear_last_video_request()
 
-## Try it
+    client.video.start(
+        prompt="foo",
+        model="grok-imagine-video-1.5",
+        last_frame_url="https://example.com/last.jpg",
+        keyframes=[{"image_file_id": "file_kf", "timestamp": 2.0}],
+    )
 
-You need Python 3.10 or later, and git. There is nothing else to install, and no API key is needed.
+    request = server.get_last_video_request()
+    assert request is not None
+    assert request.last_frame == image_pb2.ImageUrlContent(
+        image_url="https://example.com/last.jpg", detail=image_pb2.ImageDetail.DETAIL_AUTO
+    )
+```
+
+**[Grok on 14 real gaps](docs/live-run.md).** In one run with `grok-4.7`, nine got a test that held
+up. For four, Grok explained why there is nothing to test, and was right each time. In the last one,
+revertest turned down three tests that did not notice the change. The run cost $1.28.
+
+**[Field notes](docs/field-notes.md)** on 76 commits of 18 projects, such as click, cobra and
+fastify, and on both of xAI's SDKs. They also say what revertest got wrong along the way. In Rust's
+`log`, the untested part sat right next to a real bug, which the maintainers found and fixed the
+same day.
+
+## Use it on the command line
+
+You need Python 3.10 or later, and git. There is nothing else to install, and no API key is needed
+to find gaps.
 
 ```sh
-pip install .       # in a clone of this repository
+pip install git+https://github.com/duke-labs4343/revertest
 revertest demo      # a guided run on a small made-up project
 ```
 
@@ -122,7 +148,9 @@ most. A test that reads the source code instead of running it is turned down as 
 
 This uses the [Responses API](https://docs.grok.com/developers/rest-api-reference/inference/responses)
 with [structured outputs](https://docs.grok.com/developers/model-capabilities/text/structured-outputs),
-`grok-4.7` by default, and `store: false`.
+`grok-4.7` by default, and `store: false`. Grok thinks before it answers, and that is most of the
+cost. `--effort` sets how hard it thinks (`medium` by default), and `--budget 0.50` sends no new
+request once 50 cents are spent.
 
 ## Before you run it
 
@@ -134,26 +162,26 @@ with [structured outputs](https://docs.grok.com/developers/model-capabilities/te
 
 ## In CI
 
-`check` needs no secrets, so it can run on pull requests from forks:
+As a GitHub Action, on pull requests. It needs no secrets, so it also works for pull requests from
+forks, and the report ends up on the summary page of the run.
 
 ```yaml
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- run: pip install git+https://github.com/duke-labs4343/revertest
 # Install your project and its test tools here, as in your other jobs.
-- run: revertest check "origin/$BASE" --markdown report.md
-  env:
-    BASE: ${{ github.base_ref }}
-- run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+- uses: duke-labs4343/revertest@v0.2.0
+  with:
+    test: python -m pytest -q -x
 ```
 
-`--strict` makes it exit with 1 if there are gaps. Start without it: a gap is a question for the
-reviewer, not always a mistake.
+`strict: true` makes the job fail if there are gaps (`--strict` on the command line). Start without
+it: a gap is a question for the reviewer, not always a mistake.
 
-Other options worth knowing: `--uncommitted` checks work in progress, `--link node_modules` and
-`--setup "npm ci"` prepare the temporary checkout, `--jobs 4` checks several files at once, and
-`--list` shows the parts without running anything.
+Other options worth knowing: `--uncommitted` checks work in progress, `--only shop.py:15-19` looks
+at one part again after you wrote a test for it, `--link node_modules` and `--setup "npm ci"`
+prepare the temporary checkout, `--jobs 4` checks several files at once, and `--list` shows the
+parts without running anything.
 
 ## What it cannot tell you
 
@@ -182,8 +210,8 @@ all, and the loop that has a model write a test and then proves it by running it
 ## Status
 
 This is a new project, first written in December 2026 with a lot of help from AI (Claude Code).
-`check` has been used on real projects. `prove` has been tested against a stand-in for the xAI API
-and with hand-written answers, but **not yet against the live API**.
+All of it has been run for real: `check` on the commits in the field notes, `prove` with the live
+API, and the plugin in Grok Build. The numbers are small, and I know of nobody else who uses it yet.
 
 ```sh
 pip install -e ".[dev]"
