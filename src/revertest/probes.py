@@ -175,6 +175,8 @@ def _probe_braces(
         return probes, PARTLY_PROBED
     if is_comment(*rest.new_lines) and brace_source.only_functions(old_block, lang):
         return probes, ONLY_REMOVES
+    if not _is_balanced(content, rest):  # the end of an old function can close a new one
+        rest, reason = hunk, None
     if not _is_balanced(content, rest):
         return probes, "cannot be undone on its own (brackets do not match)"
     friends = companions(content, rest, others, lambda source: brace_source.names(source, lang))

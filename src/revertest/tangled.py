@@ -69,13 +69,13 @@ def companions(
     while True:
         old = names(revert_all(content, [hunk, *found]))
         broken = old.undefined - new.undefined
-        lines = {line for name in broken for line in new.used.get(name, ())}
+        lines = {_in_new_file(line, [hunk, *found]) for name in broken for line in old.used[name]}
         unused = old.unused - new.unused
         more = []
         for other in others:
             if other in found:
                 continue
-            needed = any(other.new_index < line <= other.new_end_index for line in lines)
+            needed = any(other.new_index < line <= other.new_end_index for line in lines if line)
             if not needed and (broken or unused):
                 without = names(revert(content, other))
                 needed = any(without.defines(name) and not new.defines(name) for name in broken)
@@ -85,3 +85,16 @@ def companions(
         if not more:
             return found
         found += more
+
+
+def _in_new_file(line: int, undone: list[Hunk]) -> int | None:
+    """Where a line of the undone version is in the new file. None if it was put back."""
+    shift = 0
+    for hunk in sorted(undone, key=lambda hunk: hunk.new_index):
+        start = hunk.new_index - shift
+        if line <= start:
+            break
+        if line <= start + len(hunk.old_lines):
+            return None
+        shift += len(hunk.new_lines) - len(hunk.old_lines)
+    return line + shift

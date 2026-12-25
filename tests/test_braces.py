@@ -135,6 +135,20 @@ def test_what_would_leave_a_bracket_open_is_skipped(repo, name):
     assert "brackets" in plan.skipped[0].reason
 
 
+def test_an_edit_that_git_mixes_up_with_new_functions_is_undone_as_a_whole(repo):
+    """git can match the end of the old function with the end of the last new one."""
+    before = "func A(v int) bool {\n\tif v == 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n"
+    after = (
+        "func A(v int) bool {\n\treturn b(v) && c(v)\n}\n\n"
+        "func b(v int) bool {\n\tprintln(v)\n\treturn v > 1\n}\n\n"
+        "func c(v int) bool {\n\tif v == 2 {\n\t\treturn false\n\t}\n\treturn v < 9\n}\n"
+    )
+    plan = plan_for(repo, "m.go", before, after)
+    assert [probe.kind for probe in plan.probes][:1] == ["hollow"]
+    assert plan.probes[1].content.count(b"{") == plan.probes[1].content.count(b"}")
+    assert plan.skipped == []
+
+
 def test_brackets_in_strings_and_comments_do_not_count():
     assert brace_source.balance((b"f('(', \"[\"); // {\n", b"g({\n")) == (1, 0, 1)
 
