@@ -128,7 +128,7 @@ def run_probes(root: Path, base: str, head: str, settings: Settings, plan: Plan)
         nonlocal baseline
         baseline = result
         say(f"Tests pass with the full change ({result.seconds:.1f}s). "
-            f"{len(plan.probes)} changes to probe.")  # fmt: skip
+            f"Parts to probe: {len(plan.probes)}.")  # fmt: skip
 
     def on_result(result: ProbeResult) -> None:
         nonlocal done
