@@ -36,6 +36,8 @@ UNITTEST_DID_NOT_RUN = "unittest.loader._FailedTest"
 GO_DID_NOT_BUILD = re.compile(r"^FAIL\s.*\[(build|setup) failed\]", re.MULTILINE)
 GO_TEST_FAILED = re.compile(r"^\s*--- FAIL|^panic:", re.MULTILINE)
 CARGO_DID_NOT_BUILD = re.compile(r"^error: could not compile ", re.MULTILINE)
+# Node links ES modules before it runs any of them.
+NODE_DID_NOT_LINK = " does not provide an export named "
 SKIPPED = re.compile(r"\b(\d+) skipped\b|\bskipped=(\d+)")  # pytest, jest and others; unittest
 
 
@@ -154,7 +156,7 @@ class Workspace:
             return True
         if CARGO_DID_NOT_BUILD.search(result.output):
             return True
-        return UNITTEST_DID_NOT_RUN in result.output
+        return UNITTEST_DID_NOT_RUN in result.output or NODE_DID_NOT_LINK in result.output
 
 
 @contextmanager

@@ -137,6 +137,16 @@ def test_javascript(repo):
     }
 
 
+@needs["node"]
+def test_a_missing_javascript_export_proves_nothing(repo):
+    after = {
+        "m.mjs": "export const start = 1;\nexport const limit = 5;\n",
+        "m.test.mjs": 'import { limit } from "./m.mjs";\n',
+    }
+    before = {"m.mjs": "export const start = 1;\n"}
+    assert verdicts(repo, before, after, "node m.test.mjs") == {"remove 1 line": "inconclusive"}
+
+
 @needs["cargo"]
 def test_rust(repo):
     keep = "\npub fn keep() {}\n"

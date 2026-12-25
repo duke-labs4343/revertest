@@ -37,6 +37,20 @@ def test_check_reports_the_gap(shop, tmp_path, capsys):
     assert "```diff\n+def shipping(amount):" in files[1].read_text()
 
 
+def test_progress_of_parts_that_are_judged_together(repo, monkeypatch, capsys):
+    base = repo.commit({"m.py": "x = [1]\ny = 0\nx.append(2)\n"})
+    test = "import m\n\n\ndef test_m():\n    assert 2 in m.x\n"
+    repo.commit({"m.py": "x = {1}\ny = 0\nx.add(2)\n", "test_m.py": test})
+    monkeypatch.chdir(repo.path)
+    pytest_command = f"{shlex.quote(sys.executable)} -m pytest -q"
+    assert cli.main(["check", base, "--test", pytest_command]) == 0
+    output = capsys.readouterr()
+    assert "Parts to probe: 2." in output.err
+    assert "[2/2] inconclusive" in output.err
+    assert "[together] unnoticed    m.py:1, 3" in output.err
+    assert "0 of 1 probed changes" in output.out
+
+
 def test_list_runs_nothing(shop, capsys):
     assert cli.main(["check", "HEAD~1", "--list", "--test", "exit 1"]) == 0
     assert "shop.py:15-19  empty the new function shipping()" in capsys.readouterr().out
