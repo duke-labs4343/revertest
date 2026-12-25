@@ -44,8 +44,11 @@ jobs:
           BUDGET: ${{ inputs.budget }}
           CASES: ${{ inputs.cases }}
           GAPS_ONLY: ${{ inputs.gaps_only && 'yes' || '' }}
-      - if: always()
-        run: cat bench-results/results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Show the results, and everything that Grok answered
+        if: always()
+        run: |
+          cat bench-results/results.md >> "$GITHUB_STEP_SUMMARY"
+          cat bench-results/results.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
