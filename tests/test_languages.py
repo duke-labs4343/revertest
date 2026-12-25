@@ -148,15 +148,14 @@ def test_a_missing_javascript_export_proves_nothing(repo):
 
 
 @needs["node"]
-def test_javascript_that_does_not_parse_proves_nothing(repo):
-    """The brackets match, but the first line alone only makes sense in the new version."""
-    before = {"m.js": "const a = 1\n  ? 2\n  : 3;\nconst b = 0;\nexports.a = a;\n"}
-    after = {
-        "m.js": "const a = [1,\n  2][1];\nconst b = 0;\nexports.a = a;\n",
-        "m.test.js": 'require("node:test")("a", () => require("./m.js").a);\n',
+def test_a_javascript_change_that_only_parses_as_a_whole(repo):
+    before = "const on = true;\nexports.a = on ? {\n  b: 1,\n} : false;\n"
+    after = "const on = true;\nexports.a = on && {\n  b: 1,\n};\n"
+    test = 'const m = require("./m.js");\nif (m.a.b !== 1) throw new Error("b");\n'
+    files = {"m.js": after, "m.test.js": test}
+    assert verdicts(repo, {"m.js": before}, files, "node m.test.js") == {
+        "undo these 2 parts together, because none of them works alone": "unnoticed",
     }
-    results = verdicts(repo, before, after, "node --test")
-    assert "noticed" not in results.values(), results
 
 
 @needs["cargo"]

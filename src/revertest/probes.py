@@ -185,7 +185,7 @@ def _probe_braces(
         rest, reason = hunk, None
     if not _is_balanced(content, rest):
         return probes, "cannot be undone on its own (brackets do not match)"
-    friends = companions(content, rest, others, lambda source: brace_source.names(source, lang))
+    friends = companions(content, rest, others, brace_source.reader(lang))
     return [*probes, _revert_probe(file, content, rest, friends)], reason
 
 

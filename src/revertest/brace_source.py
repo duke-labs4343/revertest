@@ -9,9 +9,9 @@ any other code.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import PurePosixPath
 
 from revertest.diff import Hunk, split_lines
@@ -306,6 +306,12 @@ class _Line:
     members: list[str]  # names after a dot
 
 
+@lru_cache
+def reader(lang: str) -> Callable[[bytes], Names]:
+    """`names` for one language. Always the same object, so that results can be cached by it."""
+    return partial(names, lang=lang)
+
+
 @lru_cache(maxsize=64)
 def names(source: bytes, lang: str) -> Names:
     lines = [_decode(line) for line in split_lines(source)]
@@ -346,6 +352,7 @@ def _regions(source: bytes, lang: str, count: int) -> Iterator[tuple[str, int, i
     yield "", next_line, count, ""
 
 
+@lru_cache(maxsize=16384)
 def _read_line(line: str, lang: str, inside: bool) -> _Line:
     return _read_go(line, inside) if lang == GO else _read_js(line)
 

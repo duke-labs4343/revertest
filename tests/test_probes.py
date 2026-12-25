@@ -235,3 +235,21 @@ def test_functions_that_do_nothing_are_not_hollowed():
 
 def test_returning_false_counts_as_doing_something():
     assert "f" in hollowed("def f(): return False\n")
+
+
+def test_files_without_anything_to_undo_say_why(repo):
+    repo.commit({"moved.py": "x = 1\n", "run.py": "x = 1\n", "data.js": b"a\0b\n"})
+    (repo.path / "run.py").chmod(0o755)
+    repo.git("mv", "moved.py", "new.py")
+    repo.write({"data.js": b"a\0c\n", "lib.min.js": "a()\n", "api.pb.go": "package api\n"})
+    repo.git("add", "--all")
+    repo.git("commit", "--quiet", "--message", "change")
+    plan = build_plan(repo.path, "HEAD~1", "HEAD")
+    assert plan.probes == []
+    assert {skipped.location: skipped.reason for skipped in plan.skipped} == {
+        "new.py": "same content, new name or permissions",
+        "run.py": "same content, new name or permissions",
+        "data.js": "binary file",
+        "lib.min.js": "generated file",
+        "api.pb.go": "generated file",
+    }

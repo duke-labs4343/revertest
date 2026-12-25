@@ -158,7 +158,8 @@ Other options worth knowing: `--uncommitted` checks work in progress, `--link no
 - If two files changed together, undoing one can break the other. That counts as noticed, although
   no test may check the behaviour itself.
 - revertest can tell "could not start" from "failed" for pytest, unittest, `go test` and
-  `cargo test`. With other test runners, a broken import or build counts as noticed.
+  `cargo test`, and for JavaScript that does not parse. With other test runners, a broken import or
+  build counts as noticed.
 - Code for another platform or language version looks untested if the tests here never reach it.
 - Skipped tests look like missing tests. revertest warns when the test run skipped some.
 - New constants and class attributes next to new functions are listed as not probed.

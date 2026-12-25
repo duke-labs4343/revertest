@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 from revertest.diff import Hunk, merge, revert, revert_all
 
@@ -80,15 +80,23 @@ def companions(
                 continue
             needed = any(other.new_index < line <= other.new_end_index for line in lines if line)
             if not needed and (broken or unused):
-                bound = names(revert(content, other)).bound
-                back = bound - new.bound
-                needed = bool(unused & new.bound - bound)
+                back, gone = _effect(content, other, names)
+                needed = bool(unused & gone)
                 needed |= any(name in back or name.rpartition(":")[2] in back for name in broken)
             if needed:
                 more.append(other)
         if not more:
             return found
         found += more
+
+
+@lru_cache(maxsize=1024)
+def _effect(
+    content: bytes, hunk: Hunk, names: Callable[[bytes], Names]
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The names that undoing one hunk brings back, and those that it takes away."""
+    now, then = names(content).bound, names(revert(content, hunk)).bound
+    return then - now, now - then
 
 
 def _in_new_file(line: int, undone: list[Hunk]) -> int | None:
