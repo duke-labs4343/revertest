@@ -98,7 +98,7 @@ def plan_file(plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]) 
         elif classify.only_comments(file.path, [*hunk.old_lines, *hunk.new_lines]):
             probes, reason = [], "comments or blank lines"
         elif classify.uses_braces(file.path) and (
-            brace_source.in_long_comment(content, hunk)
+            brace_source.is_idle(content, hunk, file.path)
             or brace_source.same_code(content, hunk, file.path)
         ):
             probes, reason = [], "comments, layout or types"

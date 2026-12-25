@@ -243,30 +243,41 @@ def only_functions(block: bytes, lang: str) -> bool:
     )
 
 
-# --- Comments and layout ---
+# --- Comments, types and layout ---
 
 # Only one that has its lines to itself. In the middle of a line, "/*" can be part of a pattern.
 LONG_COMMENT = re.compile(rb"^[ \t]*/\*(?:(?!\*/).)*\*/[ \t\r]*$", re.DOTALL | re.MULTILINE)
+# A statement about types in TypeScript, with the lines below it that are indented or close it.
+TYPES = re.compile(
+    rb"^(?:export[ ]+)?(?:declare[ ]+)?(?:interface[ ]+\w|type[ ]+[\w{]|import[ ]+type[ ]+[\w{*]).*"
+    rb"(?:\n(?:[ \t}|&)\]>].*)?$)*",
+    re.MULTILINE,
+)
 
 
 @lru_cache(maxsize=8)
-def _comment_lines(source: bytes) -> frozenset[int]:
+def _idle_lines(source: bytes, lang: str | None) -> frozenset[int]:
     found: set[int] = set()
-    for match in LONG_COMMENT.finditer(source):
-        first = source.count(b"\n", 0, match.start()) + 1
-        found.update(range(first, first + match[0].count(b"\n") + 1))
+    for pattern in (LONG_COMMENT, TYPES) if lang == TYPESCRIPT else (LONG_COMMENT,):
+        for match in pattern.finditer(source):
+            first = source.count(b"\n", 0, match.start()) + 1
+            found.update(range(first, first + match[0].count(b"\n") + 1))
     return frozenset(found)
 
 
-def in_long_comment(content: bytes, hunk: Hunk) -> bool:
-    """True if a change stays inside comments that span lines, both before and after it."""
+def is_idle(content: bytes, hunk: Hunk, path: str) -> bool:
+    """True if a change stays inside comments and types, both before and after it."""
+    lang = language(path)
 
-    def is_comment(source: bytes, lines: tuple[bytes, ...]) -> bool:
-        comments = _comment_lines(source)
+    def idle(source: bytes, lines: tuple[bytes, ...]) -> bool:
+        known = _idle_lines(source, lang)
         numbered = enumerate(lines, hunk.new_index + 1)
-        return all(number in comments or not line.strip() for number, line in numbered)
+        return all(
+            number in known or not line.strip() or line.lstrip().startswith(b"//")
+            for number, line in numbered
+        )
 
-    return is_comment(content, hunk.new_lines) and is_comment(revert(content, hunk), hunk.old_lines)
+    return idle(content, hunk.new_lines) and idle(revert(content, hunk), hunk.old_lines)
 
 
 TOKEN = re.compile(

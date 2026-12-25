@@ -266,6 +266,54 @@ def test_long_comments_are_skipped(repo, before, after, probes):
     assert len(plan_for(repo, "m.js", before, after).probes) == probes
 
 
+TYPES = """\
+import type { A } from './a';
+
+// What f() takes.
+export interface Options {
+  size: number;
+
+  next(): Promise<void>;
+}
+
+export type Mode =
+  | 'fast'
+  | 'slow';
+
+f(1);
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "probes"),
+    [
+        ("  size: number;\n", "  size: number;\n  name?: string;\n", 0),
+        ("  | 'slow';\n", "  | 'slow'\n  | 'off';\n", 0),
+        ("import type { A } from './a';\n", "import type { A, B } from './a';\n", 0),
+        ("f(1);\n", "export type { C } from './c';\nf(1);\n", 0),
+        ("f(1);\n", "declare interface D {\n  a: 1;\n}\n\nf(1);\n", 0),
+        ("f(1);\n", "f(2);\n", 1),
+        ("f(1);\n", "type E = 1;\nf(2);\n", 1),
+        ("f(1);\n", "f(1);\ntype = 2;\n", 1),
+        ("f(1);\n", "f(1);\nconst n = 3\n  * 4;\n", 1),
+        ("f(1);\n", "f(1);\nexport enum F {\n  A,\n}\n", 1),
+    ],
+)
+def test_types_are_skipped(repo, old, new, probes):
+    plan = plan_for(repo, "m.ts", TYPES, TYPES.replace(old, new))
+    assert len(plan.probes) == probes
+
+
+def test_types_have_no_meaning_in_javascript(repo):
+    assert len(plan_for(repo, "m.js", "type\nx\n", "type x\n  y\n").probes) == 1
+
+
+def test_a_new_file_with_only_types_is_skipped(repo):
+    base = repo.commit({"a.ts": "f();\n"})
+    head = repo.commit({"types.ts": TYPES.replace("f(1);\n", "")})
+    assert build_plan(repo.path, base, head).probes == []
+
+
 def test_type_declarations_are_skipped(repo):
     plan = plan_for(repo, "m.d.ts", "declare const a: string;\n", "declare const a: number;\n")
     assert (plan.probes, plan.skipped[0].reason) == ([], "type declarations")
