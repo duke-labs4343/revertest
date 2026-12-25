@@ -83,15 +83,20 @@ Each of these came out of a real commit, and has a test now.
   It has none now.
 - **Documentation and leftovers counted as behaviour.** Texts below attributes, and definitions and
   variables that nothing uses, are now skipped.
+- **One large change took two minutes to plan.** That was `3ded2aa` in ky, with 99 parts to probe.
+  It took 126 seconds before the first test ran, and takes 7 now, with the same parts.
 
 ## How well it reads other languages
 
 Python files are parsed. For Go, JavaScript and TypeScript, revertest goes by the layout of the
-code. Two checks on how far that gets:
+code. Three checks on how far that gets:
 
 - It finds 851 of the 859 functions that the TypeScript parser finds in the source of express,
   commander, fastify, hookable, ky and ufo. The other eight are undone line by line.
 - Emptying all 639 functions it finds in mux, chi and cobra at once still gives code that compiles.
+- Planning, without running any tests, for 515 random recent commits of 21 projects. It never
+  crashed, and every Python file with a part undone still parsed. Of the 1,175 files in the other
+  languages, three did not. JavaScript like that is inconclusive if the test runner reports it.
 
 ## On itself
 
