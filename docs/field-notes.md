@@ -1,6 +1,7 @@
 # Field notes
 
-revertest on 58 real commits of 13 open-source projects, December 2026.
+revertest on 76 real commits of 18 open-source projects, December 2026. The 58 commits in Python,
+Go, JavaScript and TypeScript come first, and Rust has [its own table](#rust).
 
 The commits were picked by a rule, not by their results: the four or five most recent commits in
 each project that touch both the source and the tests, without merges. The projects are not at fault
@@ -64,6 +65,37 @@ without the part. For the tenacity and mux (`MetadataContains`) gaps, a test wri
 through the check that `revertest prove` uses, and accepted. A weaker test for mux, which only asks
 for a key that was never set, was turned down.
 
+## Rust
+
+Rust came last, with a run of its own: up to five recent commits each that touch both code and
+tests.
+
+| Project | Commits | Parts probed | Noticed | Unnoticed | Not loaded | Inconclusive |
+| --- | --- | --- | --- | --- | --- | --- |
+| [semver](https://github.com/dtolnay/semver) | 5 | 15 | 1 | 12 | 0 | 2 |
+| [log](https://github.com/rust-lang/log) | 3 | 6 | 2 | 3 | 0 | 1 |
+| [bitflags](https://github.com/bitflags/bitflags) | 5 | 18 | 9 | 5 | 0 | 4 |
+| [aho-corasick](https://github.com/BurntSushi/aho-corasick) | 2 | 21 | 4 | 9 | 0 | 8 |
+| [itoa](https://github.com/dtolnay/itoa) | 3 | 36 | 5 | 20 | 2 | 9 |
+| **All** | **18** | **96** | **21** | **49** | **2** | **24** |
+
+Two more commits in log do not compile with their own tests in this setup. Three in aho-corasick are
+rewrites with 60 parts or more, and were left out because they take too long.
+
+- **A gap with a real bug next to it.** log
+  [`0d71d3c`](https://github.com/rust-lang/log/commit/0d71d3c) makes keys with the same text equal,
+  and tests that. revertest reports the new `partial_cmp()`, which no test calls. Ordering was
+  indeed still wrong there: `cmp()` and `Hash` told two equal keys apart, so a `HashSet` could not
+  find one. The maintainers saw it in review, and fixed it the same day in
+  [`cc89cc6`](https://github.com/rust-lang/log/commit/cc89cc6). The next release was right.
+- **The other half of a macro.** bitflags
+  [`80f2193`](https://github.com/bitflags/bitflags/commit/80f2193) adds a method in both forms of
+  the `bitflags!` macro. The tests only use it in one.
+- **Mostly changes that need no test.** itoa `cbdcfb6` swaps checked access for unchecked access,
+  and semver `3f3dfce` drops support for old compilers. Those two are 18 of the unnoticed parts.
+- **Many parts that do not compile alone.** revertest does not know types, so when a type changes,
+  it cannot tell which other lines have to change with it.
+
 ## What the tool got wrong at first
 
 Each of these came out of a real commit, and has a test now.
@@ -83,17 +115,22 @@ Each of these came out of a real commit, and has a test now.
   It has none now.
 - **Documentation and leftovers counted as behaviour.** Texts below attributes, and definitions and
   variables that nothing uses, are now skipped.
+- **Tests counted as code.** Rust tests often live in the same file as the code. Undoing a new test
+  "went unnoticed", of course. The same happened to files that are just called `tests.py` or
+  `test.js`, and to examples inside long comments.
 - **One large change took two minutes to plan.** That was `3ded2aa` in ky, with 99 parts to probe.
   It took 126 seconds before the first test ran, and takes 7 now, with the same parts.
 
 ## How well it reads other languages
 
-Python files are parsed. For Go, JavaScript and TypeScript, revertest goes by the layout of the
-code. Three checks on how far that gets:
+Python files are parsed. For Go, JavaScript, TypeScript and Rust, revertest goes by the layout of
+the code. Four checks on how far that gets:
 
 - It finds 851 of the 859 functions that the TypeScript parser finds in the source of express,
   commander, fastify, hookable, ky and ufo. The other eight are undone line by line.
 - Emptying all 639 functions it finds in mux, chi and cobra at once still gives code that compiles.
+- The same for the Rust projects above: four of the five still compile with every function emptied,
+  580 in all. aho-corasick does not, because it runs two of its 684 functions while compiling.
 - Planning, without running any tests, for 515 random recent commits of 21 projects. It never
   crashed, and every Python file with a part undone still parsed. Of the 1,175 files in the other
   languages, three did not. JavaScript like that is inconclusive if the test runner reports it.
@@ -110,8 +147,8 @@ variable that it undid only halfway. All of these have tests now.
 revertest check 8a49b74~1 --head 8a49b74 --test "PYTHONPATH=. python -m pytest -q -x tests"
 ```
 
-The tests ran on Linux with Python 3.13, Node 22 and Go 1.27, without network access. A few tests
-that fail or take very long in that setup were left out: `test_socketutils` in boltons,
+The tests ran on Linux with Python 3.13, Node 22, Go 1.27 and Rust 1.97, without network access. A
+few tests that fail or take very long in that setup were left out: `test_socketutils` in boltons,
 `test_benchmarks.py` in humanize, `TestFailGen…` in cobra, and everything outside `test/*.test.js`
 and `test/internals` in fastify. For humanize, a `--setup` command compiles the translations and
 writes the version file.

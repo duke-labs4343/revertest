@@ -15,7 +15,7 @@ from functools import lru_cache, partial
 from pathlib import PurePosixPath
 
 from revertest import rust_source
-from revertest.diff import Hunk, split_lines
+from revertest.diff import Hunk, revert, split_lines
 from revertest.tangled import Names
 
 GO = "go"
@@ -243,7 +243,31 @@ def only_functions(block: bytes, lang: str) -> bool:
     )
 
 
-# --- Layout ---
+# --- Comments and layout ---
+
+# Only one that has its lines to itself. In the middle of a line, "/*" can be part of a pattern.
+LONG_COMMENT = re.compile(rb"^[ \t]*/\*(?:(?!\*/).)*\*/[ \t\r]*$", re.DOTALL | re.MULTILINE)
+
+
+@lru_cache(maxsize=8)
+def _comment_lines(source: bytes) -> frozenset[int]:
+    found: set[int] = set()
+    for match in LONG_COMMENT.finditer(source):
+        first = source.count(b"\n", 0, match.start()) + 1
+        found.update(range(first, first + match[0].count(b"\n") + 1))
+    return frozenset(found)
+
+
+def in_long_comment(content: bytes, hunk: Hunk) -> bool:
+    """True if a change stays inside comments that span lines, both before and after it."""
+
+    def is_comment(source: bytes, lines: tuple[bytes, ...]) -> bool:
+        comments = _comment_lines(source)
+        numbered = enumerate(lines, hunk.new_index + 1)
+        return all(number in comments or not line.strip() for number, line in numbered)
+
+    return is_comment(content, hunk.new_lines) and is_comment(revert(content, hunk), hunk.old_lines)
+
 
 TOKEN = re.compile(
     r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|[\w$]+|\n|\S""",

@@ -48,7 +48,7 @@ These lines fix the same bug in `aexception()`. If they got lost later, that cal
 `asyncio_0` instead of `MainThread` again, and no test would fail. Running both versions by hand
 confirmed it.
 
-[The field notes](docs/field-notes.md) have the results for 58 commits of 13 projects, and what
+[The field notes](docs/field-notes.md) have the results for 76 commits of 18 projects, and what
 revertest got wrong along the way.
 
 ## Try it

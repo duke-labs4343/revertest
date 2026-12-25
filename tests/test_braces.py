@@ -252,6 +252,20 @@ def test_line_breaks_matter_next_to_a_preprocessor(repo):
     assert len(plan.probes) == 1
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "probes"),
+    [
+        ("/**\n  Adds.\n\n  f(1)\n*/\nf();\n", "/**\n  Adds up.\n\n  f(2)\n*/\nf();\n", 0),
+        ("/*\n f(1)\n*/\nf();\n", "/*\n f(1)\n g(1)\n*/\nf();\n", 0),
+        ("/*\n f(1)\n g(1)\n*/\nf();\n", "/*\n f(1)\n*/\nf();\n", 0),
+        ("/* a */\nf(1);\n/* b */\n", "/* a */\nf(2);\n/* b */\n", 1),
+        ("a = /x/*2;\nf(1);\ng();\n/* b */\n", "a = /x/*2;\nf(2);\ng();\n/* b */\n", 1),
+    ],
+)
+def test_long_comments_are_skipped(repo, before, after, probes):
+    assert len(plan_for(repo, "m.js", before, after).probes) == probes
+
+
 def test_type_declarations_are_skipped(repo):
     plan = plan_for(repo, "m.d.ts", "declare const a: string;\n", "declare const a: number;\n")
     assert (plan.probes, plan.skipped[0].reason) == ([], "type declarations")
