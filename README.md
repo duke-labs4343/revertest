@@ -49,7 +49,8 @@ These lines fix the same bug in `aexception()`. If they got lost later, that cal
 confirmed it.
 
 [The field notes](docs/field-notes.md) have the results for 76 commits of 18 projects, and what
-revertest got wrong along the way.
+revertest got wrong along the way. In one of them, Rust's `log`, the untested part sat right next to
+a real bug, which the maintainers found and fixed the same day.
 
 ## Try it
 
