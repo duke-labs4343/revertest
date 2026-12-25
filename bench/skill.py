@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -120,10 +121,9 @@ def steps(messages: list[dict]) -> list[str]:
     return [f"{call['name']} {call['arguments']}"[:2000] for call in calls]
 
 
-def run_case(case: dict, folder: Path, relay: ThreadingHTTPServer) -> dict:
+def run_case(case: dict, folder: Path, relay: ThreadingHTTPServer, settings: dict) -> dict:
     repo = folder / case["name"]
-    # Nothing that Grok Build starts can become root, and look for the key that way.
-    env = os.environ | {"GROK_HOME": str(folder / "grok"), "NO_PROXY": "127.0.0.1"}
+    env = os.environ | settings
 
     def sh(command: str | list[str], **more) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -139,6 +139,7 @@ def run_case(case: dict, folder: Path, relay: ThreadingHTTPServer) -> dict:
     if "link" in case:
         prompt += f"\nThey need the folder {case['link']}."
     before = relay.left, relay.requests, relay.tokens_in, relay.tokens_out
+    # Nothing that Grok Build starts can become root, and look for the key that way.
     grok = ["setpriv", "--no-new-privs", "--", "grok", "-p", prompt, "-m", "live", "--yolo"]
     try:
         done = sh([*grok, "--max-turns", str(TURNS)], timeout=MINUTES * 60)
@@ -182,20 +183,23 @@ def main() -> int:
     args = parser.parse_args()
     key = sys.stdin.readline().strip()
     folder = args.out.resolve()
-    (folder / "grok").mkdir(parents=True)
+    folder.mkdir(parents=True)
+    # Outside this repository, because installing the plugin copies all of it to there.
+    home = Path(tempfile.mkdtemp())
+    settings = {"GROK_HOME": str(home), "NO_PROXY": "127.0.0.1"}
 
     relay = start_relay(key, args.budget, args.api)
-    (folder / "grok" / "config.toml").write_text(
+    (home / "config.toml").write_text(
         f'[models]\ndefault = "live"\n\n[model.live]\nmodel = "{MODEL}"\napi_key = "none"\n'
         f'base_url = "http://127.0.0.1:{relay.server_port}/v1"\n'
     )
     install = ["grok", "plugin", "install", str(HERE.parent), "--trust"]
-    subprocess.run(install, env=os.environ | {"GROK_HOME": str(folder / "grok")}, check=True)
+    subprocess.run(install, env=os.environ | settings, check=True)
 
     results = []
     for case in json.loads((HERE / "cases.json").read_text()):
         if case["name"] in args.names:
-            results.append(run_case(case, folder, relay))
+            results.append(run_case(case, folder, relay, settings))
             (folder / "results.json").write_text(json.dumps(results, indent=2) + "\n")
             print(f"{case['name']}: {results[-1]['verdict']}, ${results[-1]['dollars']:.3f}")
     print(f"Requests turned down because of the budget: {relay.refused}")
