@@ -1,0 +1,39 @@
+name: revertest
+description: Undo each part of a pull request, and report the parts that no test notices.
+branding:
+  icon: rotate-ccw
+  color: blue
+inputs:
+  test:
+    description: Test command. revertest guesses it if this is empty.
+    default: ""
+  base:
+    description: What to compare with. The default is the branch that the pull request goes to.
+    default: ""
+  args:
+    description: Other options for `revertest check`, such as `--link node_modules --jobs 2`.
+    default: ""
+  strict:
+    description: Set to true to fail the job if there are gaps.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TEST: ${{ inputs.test }}
+        BASE: ${{ inputs.base || (github.base_ref && format('origin/{0}', github.base_ref)) }}
+        ARGS: ${{ inputs.args }}
+        STRICT: ${{ inputs.strict }}
+        REPORT: ${{ runner.temp }}/revertest.md
+      run: |
+        options=(--markdown "$REPORT")
+        [ -n "$TEST" ] && options+=(--test "$TEST")
+        [ "$STRICT" = true ] && options+=(--strict)
+        code=0
+        # ARGS holds several options, so it has to be split. A * in it is for revertest.
+        set -f
+        # shellcheck disable=SC2086
+        python3 "$GITHUB_ACTION_PATH/bin/revertest" check $BASE "${options[@]}" $ARGS || code=$?
+        [ -f "$REPORT" ] && cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+        exit "$code"

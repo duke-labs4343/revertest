@@ -38,10 +38,10 @@ jobs:
       - run: grok --version
       - run: python -m pytest -v tests/test_grok_build.py
 
-  # The project checks its own pull requests. This needs no API key.
+  # The project checks its own changes, with its own action. This needs no API key.
   revertest:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,8 +49,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install ".[dev]"
-      - run: revertest check "origin/$BASE" --test "python -m pytest -q -x" --markdown report.md
-        env:
-          BASE: ${{ github.base_ref }}
-      - run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - run: pip install ".[dev]" pytest-xdist
+      - uses: ./
+        with:
+          base: ${{ github.event_name == 'push' && 'HEAD~1' || '' }}
+          test: python -m pytest -q -x -n 4
+          args: --exclude bench/*
