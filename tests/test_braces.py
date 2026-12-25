@@ -1,7 +1,10 @@
+from dataclasses import replace
+
 import pytest
 
 from revertest import brace_source
-from revertest.probes import build_plan
+from revertest.diff import parse_hunks
+from revertest.probes import build_plan, group
 
 
 def hollowed(source, lang):
@@ -153,6 +156,22 @@ def test_an_edit_that_git_mixes_up_with_new_functions_is_undone_as_a_whole(repo)
     assert [probe.kind for probe in plan.probes][:1] == ["hollow"]
     assert plan.probes[1].content.count(b"{") == plan.probes[1].content.count(b"}")
     assert plan.skipped == []
+
+
+def test_a_group_undoes_overlapping_parts_once(repo):
+    """The first probe leaves out f(), and the second needs the whole hunk with f() in it."""
+    before = "let a = 1;\nkeep();\nlet c = old;\n"
+    after = "let a = b;\nfunction f(x) {\n  return x;\n}\nkeep();\nlet c = f(1);\n"
+    base = repo.commit({"m.js": before})
+    plan = build_plan(repo.path, base, repo.commit({"m.js": after}))
+    edit, use = (probe for probe in plan.probes if probe.kind == "revert")
+    (whole,) = [h for h in parse_hunks(file_diff_of(repo, base)) if h.new_start == 1]
+    both = replace(use, hunks=(*use.hunks, whole))
+    assert group(after.encode(), [edit, both]).content.decode() == before
+
+
+def file_diff_of(repo, base):
+    return repo.git("diff", "-U0", base, "--", "m.js").encode() + b"\n"
 
 
 def test_brackets_in_strings_and_comments_do_not_count():
