@@ -44,8 +44,8 @@ UNNOTICED: the tests still pass with this undone
 ```
 
 The change is right, but nothing would catch it if one of these lines got lost later. Without them,
-the next log call from a worker thread says that it came from `MainThread`. Running both versions
-by hand confirmed that. [The field notes](docs/field-notes.md) have more of these, from PROJECTS
+a log call that follows in a worker thread can claim to come from `MainThread`. Running both versions
+by hand confirmed that. [The field notes](docs/field-notes.md) have the results for 58 commits of 13
 projects, and what revertest got wrong along the way.
 
 ## Try it

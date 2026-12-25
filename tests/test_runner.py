@@ -87,11 +87,11 @@ def test_removing_a_new_file_only_shows_whether_it_is_needed(repo):
     }
 
 
-def test_endless_loop_counts_as_noticed(repo):
-    before = {"m.py": "while True:\n    pass\n"}
-    after = {"m.py": "while False:\n    pass\n"}
+def test_hanging_tests_count_as_noticed(repo):
+    before = {"m.py": "import time\ntime.sleep(60)\n"}  # not endless, in case it is left behind
+    after = {"m.py": "import time\ntime.sleep(0)\n"}
     settings = Settings(f"{PYTHON} m.py", timeout=2)
-    assert verdicts(repo, before, after, settings) == {"m.py:1": "noticed"}
+    assert verdicts(repo, before, after, settings) == {"m.py:2": "noticed"}
 
 
 def test_same_size_edits_are_not_hidden_by_cached_bytecode(repo, unittest_settings):
