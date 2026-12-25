@@ -62,10 +62,16 @@ class Relay(BaseHTTPRequestHandler):
                 self.send_response(response.status)
                 self.send_header("Content-Type", response.headers["Content-Type"])
                 self.end_headers()
+                listening = True
                 for line in response:
                     usage = read_usage(line) or usage
-                    self.wfile.write(line)
-                    self.wfile.flush()
+                    try:
+                        if listening:
+                            self.wfile.write(line)
+                            self.wfile.flush()
+                    except ConnectionError:
+                        # Grok Build hangs up when it has what it needs. The price comes last.
+                        listening = False
         except urllib.error.HTTPError as error:
             self.answer(error.code, error.read())
             usage = {} if error.code < 500 else None  # a request that was turned down is free

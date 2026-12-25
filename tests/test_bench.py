@@ -1,8 +1,10 @@
 """The parts of the benchmarks that guard the API key and the money."""
 
 import json
+import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,3 +73,16 @@ def test_an_answer_without_a_price_counts_in_full(upstream):
     with pytest.raises(urllib.error.HTTPError):
         ask(relay)
     assert len(upstream.seen) == 1
+
+
+def test_the_price_is_read_even_if_grok_build_hangs_up(upstream):
+    upstream.reply = b"data: {}\n\n" * 200_000 + upstream.reply
+    relay = skill.start_relay("secret", 0.60, f"http://127.0.0.1:{upstream.server_port}/v1")
+    with socket.create_connection(("127.0.0.1", relay.server_port)) as sock:
+        sock.sendall(b"POST /v1/x HTTP/1.0\r\nContent-Length: 2\r\n\r\n{}")
+        sock.recv(100)
+    for _ in range(100):
+        if relay.requests:
+            break
+        time.sleep(0.1)
+    assert (relay.requests, round(relay.left, 6)) == (1, 0.4)
