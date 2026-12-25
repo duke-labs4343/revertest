@@ -10,6 +10,9 @@ passes with the change and fails without it.
 
 ![Undoing each part of a commit in gorilla/mux. The tests notice four of the five new methods.](docs/demo.gif)
 
+[Try it in your browser](https://duke-labs4343.github.io/revertest/), on real commits. It replays recorded results, so there is
+nothing to install.
+
 This matters most when an AI wrote both the code and the tests. "Done, and all tests pass" is easy
 to say, and it does not show that the tests check anything.
 
