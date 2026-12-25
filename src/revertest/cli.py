@@ -119,6 +119,8 @@ def prepare(args: argparse.Namespace) -> tuple[Path, str, str, Settings, Plan]:
             _make_room(path)
     root = git.repo_root(Path.cwd())
     head = git.snapshot_uncommitted(root) if args.uncommitted else git.resolve(root, args.head)
+    if args.head == "HEAD" and not args.uncommitted and git.has_uncommitted(root):
+        say("Uncommitted changes and new files are left out. Add --uncommitted to include them.")
     base = git.merge_base(root, args.base or git.default_base(root), head)
     if base == head:
         raise SetupError("there is nothing to check: the base already contains the change")

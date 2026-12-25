@@ -75,9 +75,9 @@ Check the same parts again, by the names from the report:
 revertest check --uncommitted --test "..." --strict --only "src/shop.py:15-19"
 ```
 
-Repeat `--only` for each gap. It exits with 0 when no gap is left. If a part is still unnoticed, your
-test does not test it: fix the test, and do not explain it away. Stop after three tries and report
-what is left.
+Without `--uncommitted`, your new tests are not part of the check. Repeat `--only` for each gap. It
+exits with 0 when no gap is left. If a part is still unnoticed, your test does not test it: fix the
+test, and do not explain it away. Stop after three tries and report what is left.
 
 ## 5. Report
 

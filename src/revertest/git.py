@@ -74,6 +74,10 @@ def merge_base(repo: Path, base: str, head: str) -> str:
         raise GitError(f"cannot compare {base[:9]} with {head[:9]}: {hint}") from None
 
 
+def has_uncommitted(repo: Path) -> bool:
+    return bool(git(repo, "status", "--porcelain"))
+
+
 def snapshot_uncommitted(repo: Path) -> str:
     """Return a commit that holds the uncommitted changes, without touching the checkout.
 

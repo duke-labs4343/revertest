@@ -75,6 +75,18 @@ def test_uncommitted_new_files_count_and_ignored_ones_do_not(repo, monkeypatch, 
     assert repo.git("status", "--porcelain") == before
 
 
+def test_says_when_uncommitted_work_is_left_out(shop, capsys):
+    check = ["check", "HEAD~1", "--list", "--test", "x"]
+    cli.main(check)
+    assert "left out" not in capsys.readouterr().err
+    (shop / "test_new.py").write_text("")
+    cli.main([*check, "--uncommitted"])
+    cli.main([*check, "--head", "HEAD~0"])
+    assert "left out" not in capsys.readouterr().err
+    cli.main(check)
+    assert "Add --uncommitted" in capsys.readouterr().err
+
+
 def test_nothing_uncommitted_leaves_the_commits(shop, capsys):
     assert cli.main(["check", "HEAD~1", "--uncommitted", "--list", "--test", "x"]) == 0
     assert "shop.py:15-19" in capsys.readouterr().out
