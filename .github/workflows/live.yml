@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       budget:
-        description: Most that this run may cost, in US dollars
+        description: What this run may cost, in US dollars
         default: "2.00"
       gaps_only:
         description: Only confirm that the gaps are there, without asking Grok

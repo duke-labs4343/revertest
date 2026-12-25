@@ -30,7 +30,9 @@ REVERTEST = [sys.executable, str(HERE.parent / "bin" / "revertest")]
 # on 2026-12-25. Only used to work out the worst case.
 PRICE_IN, PRICE_OUT = 2.00, 6.00
 ATTEMPTS = 3
-MAX_OUTPUT = 20_000  # tokens in one answer, reasoning included
+CASE_BUDGET = 0.30  # no new request for a case after this
+# The API has no limit for the reasoning in one answer. The longest one so far had 37,638 tokens.
+LONG_OUTPUT = 40_000
 # revertest sends at most 60,000 characters of code, 16,000 of an example test and three rejected
 # answers. 40,000 tokens is more than that can be.
 MAX_INPUT = 40_000
@@ -41,13 +43,13 @@ def cost(tokens_in: int, tokens_out: int) -> float:
 
 
 class Budget:
-    """A firm limit. A case only starts if the limit holds even when everything goes wrong."""
+    """A case only starts if there is enough left for a case that goes badly."""
 
     def __init__(self, limit: float):
         self.left = limit
         self.running = 0
         self.changed = threading.Condition()
-        self.worst = ATTEMPTS * cost(MAX_INPUT, MAX_OUTPUT)
+        self.worst = CASE_BUDGET + cost(MAX_INPUT, LONG_OUTPUT)
 
     def reserve(self) -> bool:
         with self.changed:
@@ -96,7 +98,7 @@ def run_case(case: dict, folder: Path, args: argparse.Namespace) -> dict:
     if "link" in case:
         command += ["--link", case["link"]]
     if not args.gaps_only:
-        command += ["--attempts", str(ATTEMPTS), "--max-output-tokens", str(MAX_OUTPUT)]
+        command += ["--attempts", str(ATTEMPTS), "--budget", str(CASE_BUDGET)]
         command += ["--model", MODEL, "--out", str(folder / "tests" / case["name"])]
     code = sh(command, repo)
     if code or not report.exists():

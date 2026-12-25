@@ -80,9 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--attempts", type=int, default=3, metavar="N",
                      help="tries for each gap (default: 3)")  # fmt: skip
     cmd.add_argument("--model", default=DEFAULT_MODEL)
-    cmd.add_argument("--effort", choices=["low", "medium", "high", "xhigh"])
-    cmd.add_argument("--max-output-tokens", type=int, metavar="N",
-                     help="limit for one answer, reasoning included")  # fmt: skip
+    cmd.add_argument("--effort", choices=["low", "medium", "high", "xhigh"], default="medium",
+                     help="how long Grok thinks (default: medium)")  # fmt: skip
+    cmd.add_argument("--budget", type=float, metavar="DOLLARS",
+                     help="send no new request once this much is spent")  # fmt: skip
     cmd.add_argument("--out", type=Path, default=Path(".revertest"), metavar="DIR",
                      help="where proven tests go (default: .revertest)")  # fmt: skip
     cmd.add_argument("--dry-run", action="store_true",
@@ -214,9 +215,7 @@ def run_prove(args: argparse.Namespace) -> int:
     # Before the test runs, so that a missing key does not cost anybody ten minutes.
     writer = None
     if not args.dry_run:
-        writer = GrokWriter(
-            GrokClient.from_environment(args.model, args.effort, args.max_output_tokens)
-        )
+        writer = GrokWriter(GrokClient.from_environment(args.model, args.effort, args.budget))
     root, base, head, settings, plan = prepare(args)
     report = run_probes(root, base, head, settings, plan)
     print(as_text(report))

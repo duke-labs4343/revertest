@@ -24,27 +24,25 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from run import HERE, MODEL, REVERTEST, cost
+from run import HERE, LONG_OUTPUT, MODEL, REVERTEST, cost
 
 sys.path.insert(0, str(HERE.parent / "src"))
 from revertest.classify import is_test  # noqa: E402
 
 API = "https://api.grok.com/v1"
-MAX_OUTPUT = 16_000  # tokens in one answer, reasoning included
 TURNS = 40
-MINUTES = 15
+MINUTES = 15  # for each case
 
 
 class Relay(BaseHTTPRequestHandler):
-    """Passes requests on with the key, and refuses one that could go over the budget."""
+    """Passes requests on with the key, and refuses one that is likely to go over the budget."""
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        body["max_completion_tokens"] = MAX_OUTPUT
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         data = json.dumps(body, ensure_ascii=False).encode()
-        worst = cost(len(data) // 2, MAX_OUTPUT)  # a token is longer than two bytes on average
+        worst = cost(len(data) // 2, LONG_OUTPUT)  # a token is longer than two bytes on average
         with self.server.lock:
             allowed = self.server.left >= worst
             self.server.left -= worst if allowed else 0
@@ -142,7 +140,7 @@ def run_case(case: dict, folder: Path, relay: ThreadingHTTPServer) -> dict:
     before = relay.left, relay.requests, relay.tokens_in, relay.tokens_out
     grok = ["setpriv", "--no-new-privs", "--", "grok", "-p", prompt, "-m", "live", "--yolo"]
     try:
-        done = sh([*grok, "--max-turns", str(TURNS)], timeout=MINUTES * 60)
+        done = sh([*grok, "--effort", "medium", "--max-turns", str(TURNS)], timeout=MINUTES * 60)
         answer, code = done.stdout, done.returncode
     except subprocess.TimeoutExpired as error:
         answer, code = (error.stdout or b"").decode(), "timeout"

@@ -21,6 +21,7 @@ DEFAULT_BASE_URL = "https://api.grok.com/v1"
 DEFAULT_MODEL = "grok-4.7"
 RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 TICKS_PER_DOLLAR = 10**10
+LAST_EVENTS = {"response.completed", "response.incomplete", "response.failed"}
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -44,8 +45,8 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 
 class _Connection(http.client.HTTPSConnection):
-    """Nothing is sent while Grok thinks, and some networks drop a connection that is silent for
-    four minutes, without telling either side. GitHub's runners are on one. Keepalives prevent it.
+    """Grok can be quiet for minutes while it thinks. Keepalives tell a quiet connection from a dead
+    one, and stop networks from dropping it.
     """
 
     def connect(self) -> None:
@@ -72,9 +73,11 @@ class GrokClient:
     api_key: str = field(repr=False)
     model: str = DEFAULT_MODEL
     effort: str | None = None
-    max_output_tokens: int | None = None  # for one answer, with the reasoning before it
+    # In dollars. Checked before each request, so the last one can go over it. The API has no limit
+    # for one request: max_output_tokens does not count reasoning, which is most of the cost.
+    budget: float | None = None
     base_url: str = DEFAULT_BASE_URL
-    timeout: float = 600.0  # grok-4.7 reasons before it answers
+    timeout: float = 1200.0  # the longest silence, in seconds
     attempts: int = 4
     sleep: Callable[[float], None] = time.sleep
     usage: Usage = field(default_factory=Usage)
@@ -93,7 +96,7 @@ class GrokClient:
         cls,
         model: str | None = None,
         effort: str | None = None,
-        max_output_tokens: int | None = None,
+        budget: float | None = None,
     ) -> GrokClient:
         api_key = os.environ.get("XAI_API_KEY", "").strip()
         if not api_key:
@@ -102,7 +105,7 @@ class GrokClient:
             api_key=api_key,
             model=model or DEFAULT_MODEL,
             effort=effort,
-            max_output_tokens=max_output_tokens,
+            budget=budget,
             base_url=os.environ.get("XAI_BASE_URL") or DEFAULT_BASE_URL,
         )
 
@@ -111,18 +114,19 @@ class GrokClient:
             "model": self.model,
             "input": messages,
             "store": False,
+            "stream": True,  # a plain request can time out while Grok thinks
             "text": {
                 "format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}
             },
         }
         if self.effort:
             body["reasoning"] = {"effort": self.effort}
-        if self.max_output_tokens:
-            body["max_output_tokens"] = self.max_output_tokens
         return body
 
     def ask(self, messages: list[dict], name: str, schema: dict) -> dict:
         """Send a conversation and return the answer, which follows `schema`."""
+        if self.budget is not None and self.usage.dollars >= self.budget:
+            raise GrokError(f"the budget is spent (${self.usage.dollars:.2f})")
         response = self._post("/responses", self.request_body(messages, name, schema))
         usage = response.get("usage") or {}
         self.usage.requests += 1
@@ -151,7 +155,7 @@ class GrokClient:
             wait = float(2**attempt)
             try:
                 with self._opener.open(request, timeout=self.timeout) as response:
-                    return json.load(response)
+                    return _final_response(response)
             except urllib.error.HTTPError as error:
                 detail = error.read(2000).decode(errors="replace").strip()
                 problem = f"HTTP {error.code}: {detail or error.reason}"
@@ -160,14 +164,27 @@ class GrokClient:
                 wait = _retry_after(error.headers.get("Retry-After")) or wait
             except TimeoutError:
                 # Grok may still have worked on it, and charged for it. Asking again could too.
-                raise GrokError(f"no answer within {self.timeout:.0f} seconds") from None
+                raise GrokError(f"Grok sent nothing for {self.timeout:.0f} seconds") from None
             except (urllib.error.URLError, ConnectionError) as error:
                 problem = str(getattr(error, "reason", error))
-            except json.JSONDecodeError:
-                raise GrokError("the API sent something other than JSON") from None
             if attempt < self.attempts:
                 self.sleep(min(wait, 60.0))
         raise GrokError(f"gave up after {self.attempts} attempts. {problem}")
+
+
+def _final_response(stream: http.client.HTTPResponse) -> dict:
+    """Read the events up to the last one, which holds the whole response."""
+    try:
+        for line in stream:
+            if line.startswith(b"data: {"):
+                event = json.loads(line.removeprefix(b"data: "))
+                if event.get("type") in LAST_EVENTS:
+                    return event["response"]
+                if event.get("type") == "error":
+                    raise GrokError(f"the API reported an error: {event.get('message')}")
+    except (ConnectionError, http.client.HTTPException, json.JSONDecodeError):
+        pass  # not asked again, for the same reason as after a timeout
+    raise GrokError("the answer broke off")
 
 
 def _retry_after(value: str | None) -> float | None:

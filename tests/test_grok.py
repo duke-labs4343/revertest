@@ -11,7 +11,24 @@ SCHEMA = {"type": "object", "properties": {"a": {"type": "integer"}}, "required"
 MESSAGES = [{"role": "user", "content": "hi"}]
 
 
+def sse(*events):
+    """The events of a stream, as the API sends them."""
+    return b"".join(
+        b"event: %s\ndata: %s\n\n" % (event["type"].encode(), json.dumps(event).encode())
+        for event in events
+    )
+
+
 def reply(text, **extra):
+    response = response_with(text, **extra)
+    return sse(
+        {"type": "response.created", "response": {"status": "in_progress"}},
+        {"type": "response.output_text.delta", "delta": text},
+        {"type": f"response.{response['status']}", "response": response},
+    )
+
+
+def response_with(text, **extra):
     """A response in the shape that the API reference documents, with a reasoning item first."""
     return {
         "object": "response",
@@ -84,6 +101,7 @@ def test_request_and_answer(server, client):
         "model": "grok-4.7",
         "input": MESSAGES,
         "store": False,
+        "stream": True,
         "reasoning": {"effort": "low"},
         "text": {
             "format": {"type": "json_schema", "name": "thing", "schema": SCHEMA, "strict": True}
@@ -118,7 +136,7 @@ def test_a_timeout_is_not_retried_because_the_first_try_may_cost_money(server, c
     release = threading.Event()
     server.before_answer = release.wait
     server.answers = [(200, {}, reply('{"a": 1}'))]
-    with pytest.raises(GrokError, match="no answer within"):
+    with pytest.raises(GrokError, match="sent nothing for"):
         client.ask(MESSAGES, "thing", SCHEMA)
     release.set()
     assert len(server.requests) == 1
@@ -132,11 +150,31 @@ def test_silent_connections_are_kept_alive():
             assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == 60
 
 
-def test_the_answer_can_be_limited(server):
-    client = GrokClient("test-key", base_url=server.url, max_output_tokens=500)
-    server.answers = [(200, {}, reply('{"a": 1}'))]
+def test_no_request_is_sent_once_the_budget_is_spent(server, client):
+    client.budget = 0.0005
+    server.answers = [(200, {}, reply('{"a": 1}'))] * 3
     client.ask(MESSAGES, "thing", SCHEMA)
-    assert server.requests[0][2]["max_output_tokens"] == 500
+    client.ask(MESSAGES, "thing", SCHEMA)
+    with pytest.raises(GrokError, match="the budget is spent"):
+        client.ask(MESSAGES, "thing", SCHEMA)
+    assert len(server.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("stream", "problem"),
+    [
+        (sse({"type": "response.created", "response": {}}), "broke off"),
+        (b'data: {"type": "respon', "broke off"),
+        (b"<html>", "broke off"),
+        (sse({"type": "error", "message": "overloaded"}), "error: overloaded"),
+        (reply("{}", status="incomplete", incomplete_details={"reason": "x"}), "is incomplete"),
+    ],
+)
+def test_a_broken_stream_is_not_asked_for_again(server, client, stream, problem):
+    server.answers = [(200, {}, stream)]
+    with pytest.raises(GrokError, match=problem):
+        client.ask(MESSAGES, "thing", SCHEMA)
+    assert len(server.requests) == 1
 
 
 def test_a_bad_request_is_not_retried(server, client):
@@ -171,7 +209,7 @@ def test_missing_key(monkeypatch):
 @pytest.mark.parametrize(
     ("response", "problem"),
     [
-        (reply("{}", status="incomplete", incomplete_details={"reason": "x"}), "incomplete"),
+        ({"status": "incomplete", "incomplete_details": {"reason": "x"}}, "incomplete"),
         ({"status": "completed", "output": []}, "no text"),
         (
             {"output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}]},

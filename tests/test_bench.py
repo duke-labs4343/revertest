@@ -44,29 +44,29 @@ def upstream(monkeypatch):
 def ask(relay):
     request = urllib.request.Request(
         f"http://127.0.0.1:{relay.server_port}/v1/chat/completions",
-        json.dumps({"stream": True, "messages": [], "max_completion_tokens": 10**6}).encode(),
+        json.dumps({"stream": True, "messages": []}).encode(),
         {"Authorization": "Bearer none"},
     )
     return urllib.request.urlopen(request, timeout=10).read()
 
 
 def test_the_relay_adds_the_key_and_stops_at_the_budget(upstream):
-    relay = skill.start_relay("secret", 0.45, f"http://127.0.0.1:{upstream.server_port}/v1")
+    relay = skill.start_relay("secret", 0.60, f"http://127.0.0.1:{upstream.server_port}/v1")
     assert ask(relay) == upstream.reply
     ask(relay)
-    with pytest.raises(urllib.error.HTTPError) as error:  # 5 cents are left, and it may cost 10
+    with pytest.raises(urllib.error.HTTPError) as error:  # 20 cents are left, and it may cost 24
         ask(relay)
     assert error.value.code == 402
     assert [(path, key) for path, key, _ in upstream.seen] == [
         ("/v1/chat/completions", "Bearer secret")
     ] * 2
-    assert upstream.seen[0][2]["max_completion_tokens"] == skill.MAX_OUTPUT
-    assert (relay.requests, relay.refused, round(relay.left, 6)) == (2, 1, 0.05)
+    assert upstream.seen[0][2]["stream_options"] == {"include_usage": True}
+    assert (relay.requests, relay.refused, round(relay.left, 6)) == (2, 1, 0.2)
 
 
 def test_an_answer_without_a_price_counts_in_full(upstream):
     upstream.reply = b"data: {}\n\n"
-    relay = skill.start_relay("secret", 0.15, f"http://127.0.0.1:{upstream.server_port}/v1")
+    relay = skill.start_relay("secret", 0.40, f"http://127.0.0.1:{upstream.server_port}/v1")
     ask(relay)
     with pytest.raises(urllib.error.HTTPError):
         ask(relay)
