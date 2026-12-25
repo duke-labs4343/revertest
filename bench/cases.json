@@ -119,5 +119,16 @@
     "why": "Skips a bounds check. It is faster, and does the same.",
     "prepare": "cargo fetch",
     "test": "cargo test --lib --tests"
+  },
+  {
+    "name": "xai-sdk-timer",
+    "repo": "https://github.com/xai-org/xai-sdk-ts",
+    "commit": "c3f6966",
+    "part": "src/realtime.ts:107-109",
+    "expect": "test",
+    "why": "A timer must not keep the program running. That is tested for requests, but not for the realtime connection.",
+    "prepare": "npx --yes pnpm@11.24.0 install --frozen-lockfile --ignore-scripts",
+    "link": "node_modules",
+    "test": "npx vitest run --bail 1"
   }
 ]

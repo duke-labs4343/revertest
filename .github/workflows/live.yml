@@ -1,4 +1,4 @@
-# Started by hand, because it costs money: the benchmark in bench/ against the real Grok.
+# Started by hand, because it costs money: the benchmarks in bench/ against the real Grok.
 name: Live run with Grok
 
 on:
@@ -7,6 +7,10 @@ on:
       cases:
         description: Names from bench/cases.json (empty for all of them)
         default: ""
+      plugin:
+        description: Use the plugin in Grok Build (bench/skill.py) instead of `revertest prove`
+        type: boolean
+        default: false
       budget:
         description: Most that this run may cost, in US dollars
         default: "2.00"
@@ -26,6 +30,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -37,7 +43,19 @@ jobs:
           go-version: stable
           cache: false
       - run: pip install uv
+      - name: Run Grok Build with the plugin
+        if: inputs.plugin
+        # The key leaves the environment here, so that no command that Grok starts can see it.
+        run: |
+          npm install -g @xai-official/grok@1.0.116
+          exec env -u XAI_API_KEY python bench/skill.py --budget "$BUDGET" --out bench-results \
+            $CASES <<< "$XAI_API_KEY"
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          BUDGET: ${{ inputs.budget }}
+          CASES: ${{ inputs.cases }}
       - name: Run the benchmark
+        if: ${{ !inputs.plugin }}
         run: python bench/run.py --budget "$BUDGET" ${GAPS_ONLY:+--gaps-only} $CASES
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
@@ -47,7 +65,7 @@ jobs:
       - name: Show the results, and everything that Grok answered
         if: always()
         run: |
-          cat bench-results/results.md >> "$GITHUB_STEP_SUMMARY"
+          cat bench-results/results.md >> "$GITHUB_STEP_SUMMARY" || true
           cat bench-results/results.json
       - if: always()
         uses: actions/upload-artifact@v4

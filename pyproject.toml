@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "revertest"
-version = "0.1.0"
+version = "0.2.0"
 description = "Find the changes in a pull request that no test notices, then have Grok write the missing test and prove that it works."
 readme = "README.md"
 requires-python = ">=3.10"
