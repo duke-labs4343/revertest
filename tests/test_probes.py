@@ -44,7 +44,7 @@ def test_definition_is_undone_together_with_its_uses(repo):
     after = "import os\nLIMIT = 5\n\n\ndef a():\n    return LIMIT\n"
     plan = plan_for(repo, {"m.py": before}, {"m.py": after})
     definition, use = plan.probes
-    assert definition.title == "remove 1 line, together with its use at 6"
+    assert definition.title == "remove 1 line, together with the changes at 6"
     assert definition.content.decode() == before
     assert use.content.decode() == after.replace("return LIMIT", "return 1")
 
@@ -143,6 +143,64 @@ def test_removed_definitions_are_skipped_but_removed_steps_are_not(repo):
     plan = plan_for(repo, {"m.py": before}, {"m.py": after})
     assert [probe.title for probe in plan.probes] == ["restore 1 line"]
     assert "only removes definitions" in plan.skipped[0].reason
+
+
+def test_old_code_gets_its_old_import_back(repo):
+    before = "import os\n\n\ndef f():\n    return os.sep\n"
+    after = "\n\ndef f():\n    return '/'\n"
+    plan = plan_for(repo, {"m.py": before}, {"m.py": after})
+    assert [probe.content.decode() for probe in plan.probes] == [before]
+    assert (
+        plan.probes[0].title
+        == "put the old code back, together with the changes at 1 (deleted lines)"
+    )
+
+
+def removing(repo, gone, before="", after="def f():\n    return 1\n"):
+    """The number of probes for a change that only takes `gone` out of a file."""
+    return len(plan_for(repo, {"m.py": before + gone + after}, {"m.py": before + after}).probes)
+
+
+def test_removed_variables_that_nothing_reads_are_skipped(repo):
+    assert removing(repo, "HAS_X = x is not None\n", before="import x\n") == 0
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "LIMIT = connect()\n",  # the call may have mattered
+        "app.debug = True\n",
+        "__all__ = ['f']\n",
+        "LIMIT = 1\nstart()\n",
+    ],
+)
+def test_other_removed_statements_are_still_probed(repo, gone):
+    assert removing(repo, gone) == 1
+
+
+def test_a_variable_replaced_by_a_function_leaves_only_the_function_to_probe(repo):
+    before = "import x\n\nHAS_X = x is not None\n"
+    after = "import x\n\n\ndef has_x():\n    return x is not None\n"
+    plan = plan_for(repo, {"m.py": before}, {"m.py": after})
+    assert [probe.kind for probe in plan.probes] == ["hollow"]
+
+
+def test_a_removed_variable_that_is_still_read_is_probed(repo):
+    assert removing(repo, "x = 2\n", before="x = 1\n", after="def f():\n    return x\n") == 1
+
+
+def test_a_removed_class_attribute_is_probed(repo):
+    assert removing(repo, "    timeout = 5\n", before="class A(B):\n    size = 1\n") == 1
+    after = "    def f(self):\n        return 1\n"
+    assert (
+        removing(
+            repo,
+            "        x = 5\n",
+            before="class A(B):\n    def g(self):\n        self.a()\n",
+            after=after,
+        )
+        == 0
+    )
 
 
 def hollowed(source):

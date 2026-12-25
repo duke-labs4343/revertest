@@ -6,7 +6,7 @@ import pytest
 
 from revertest.git import worktree
 from revertest.probes import build_plan
-from revertest.runner import Settings, SetupError, check, run_command
+from revertest.runner import RunResult, Settings, SetupError, Workspace, check, run_command
 
 PYTHON = f'"{sys.executable}"'
 
@@ -162,3 +162,31 @@ def test_worktree_ignores_hooks(repo):
     with worktree(repo.path, commit) as tree:
         assert (Path(tree) / "a").exists()
     assert not (repo.path / "hook-ran").exists()
+
+
+def test_parts_that_only_work_together_are_judged_together(repo):
+    """A change of the kind of `x`, in two places that no name connects."""
+    before = "x = [1]\ny = 0\nx.append(2)\nz = 0\n"
+    after = "x = {1}\ny = 0\nx.add(2)\nz = 0\n"
+    settings = Settings(f"{PYTHON} -m pytest -q")
+    test = "import m\n\n\ndef test_m():\n    assert {}\n"
+    files = {"m.py": after, "test_m.py": test.format("2 in m.x")}
+    assert verdicts(repo, {"m.py": before}, files, settings) == {"m.py:1, 3": "unnoticed"}
+
+
+def test_go_that_does_not_compile_proves_nothing():
+    built = "FAIL\texample.com/m [build failed]\nFAIL\n"
+    assert could_not_run("go test ./...", built)
+    assert not could_not_run("go test ./...", f"--- FAIL: TestA (0.00s)\n{built}")
+    assert not could_not_run("go test ./...", "--- FAIL: TestA (0.00s)\nFAIL\nFAIL\tm\t0.1s\n")
+
+
+def test_rust_that_does_not_compile_proves_nothing():
+    built = "error: could not compile `m` (lib) due to 1 previous error\n"
+    assert could_not_run("cargo test", built, 101)
+    assert not could_not_run("cargo test", "test result: FAILED. 1 passed; 1 failed;\n", 101)
+
+
+def could_not_run(command, output, exit_code=1):
+    workspace = Workspace(Path(), Settings(command))
+    return workspace.could_not_run(RunResult(exit_code, 0.1, output))

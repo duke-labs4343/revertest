@@ -12,7 +12,7 @@ def report(*verdicts, diff="+x\n", **options):
 
 
 def test_skipped_tests_cast_doubt_on_gaps_only():
-    assert "3 tests were skipped" in as_text(report(UNNOTICED, skipped_tests=3))
+    assert "Tests skipped here: 3." in as_text(report(UNNOTICED, skipped_tests=3))
     assert "skipped" not in as_text(report(NOTICED, skipped_tests=3))
 
 

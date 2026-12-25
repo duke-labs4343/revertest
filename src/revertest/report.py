@@ -56,8 +56,8 @@ class Report:
             )
         if self.gaps and self.skipped_tests:
             warnings.append(
-                f"{self.skipped_tests} tests were skipped here. A gap may only mean that the test "
-                "for it is one of those."
+                f"Tests skipped here: {self.skipped_tests}. A gap may only mean that the test for "
+                "it is one of those."
             )
         return warnings
 

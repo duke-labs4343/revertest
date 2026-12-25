@@ -16,7 +16,7 @@ from itertools import groupby
 from pathlib import Path
 
 from revertest.git import GIT_LOCATION_VARS, worktree
-from revertest.probes import Probe
+from revertest.probes import Probe, group
 
 NOTICED = "noticed"
 UNNOTICED = "unnoticed"
@@ -32,6 +32,10 @@ CANARY = b"(((( revertest canary: this file is broken on purpose\n"
 PYTEST_DID_NOT_RUN = (2, 3, 4, 5)
 # unittest reports a test module that cannot be imported as if it were a failing test.
 UNITTEST_DID_NOT_RUN = "unittest.loader._FailedTest"
+# go test names each package that does not compile, and carries on with the others.
+GO_DID_NOT_BUILD = re.compile(r"^FAIL\s.*\[(build|setup) failed\]", re.MULTILINE)
+GO_TEST_FAILED = re.compile(r"^\s*--- FAIL|^panic:", re.MULTILINE)
+CARGO_DID_NOT_BUILD = re.compile(r"^error: could not compile ", re.MULTILINE)
 SKIPPED = re.compile(r"\b(\d+) skipped\b|\bskipped=(\d+)")  # pytest, jest and others; unittest
 
 
@@ -146,6 +150,10 @@ class Workspace:
         uses_pytest = re.search(r"\bpytest\b", self.command) is not None
         if uses_pytest and result.exit_code in PYTEST_DID_NOT_RUN:
             return True
+        if GO_DID_NOT_BUILD.search(result.output) and not GO_TEST_FAILED.search(result.output):
+            return True
+        if CARGO_DID_NOT_BUILD.search(result.output):
+            return True
         return UNITTEST_DID_NOT_RUN in result.output
 
 
@@ -214,7 +222,22 @@ def judge_file(
                     result = ProbeResult(probe, NOT_LOADED)
         report(result)
         results.append(result)
-    return results
+    return _judge_together(workspace, results, report)
+
+
+def _judge_together(
+    workspace: Workspace, results: list[ProbeResult], report: Callable[[ProbeResult], None]
+) -> list[ProbeResult]:
+    """Try the parts that stop the tests from running as one. Often they only compile together."""
+    stuck = [r for r in results if r.verdict == INCONCLUSIVE and r.probe.kind == "revert"]
+    if len(stuck) < 2:
+        return results
+    content = (workspace.tree / stuck[0].probe.path).read_bytes()
+    result = judge(workspace, group(content, [r.probe for r in stuck]))
+    if result.verdict == INCONCLUSIVE:
+        return results
+    report(result)
+    return [*(r for r in results if r not in stuck), result]
 
 
 def check(

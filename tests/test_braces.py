@@ -1,0 +1,183 @@
+import pytest
+
+from revertest import brace_source
+from revertest.probes import build_plan
+
+
+def hollowed(source, lang):
+    data = source.encode()
+    return {
+        function.name: brace_source.hollow(data, function).decode()
+        for function in brace_source.functions(data, lang)
+    }
+
+
+def plan_for(repo, name, before, after):
+    base = repo.commit({"README.md": "start\n", name: before})
+    head = repo.commit({name: after})
+    return build_plan(repo.path, base, head)
+
+
+def titles(plan):
+    return [(probe.kind, probe.label, probe.title) for probe in plan.probes]
+
+
+@pytest.mark.parametrize(
+    ("signature", "stub"),
+    [
+        ("func f() {", "func f() { return;"),
+        ("func f(a, b int) error {", "func f(a, b int) (_ error) { return;"),
+        ("func f() (int, error) {", "func f() (_ int, _ error) { return;"),
+        ("func f() (n int, err error) {", "func f() (n int, err error) { return;"),
+        ("func f() (a, b int) {", "func f() (a, b int) { return;"),
+        ("func f() map[K]func(int) bool {", "func f() (_ map[K]func(int) bool) { return;"),
+        ("func f() (chan int, func(a T)) {", "func f() (_ chan int, _ func(a T)) { return;"),
+        ("func f() interface{} {", "func f() (_ interface{}) { return;"),
+        ("func f(g func() (int, error)) *T {", "func f(g func() (int, error)) (_ *T) { return;"),
+        ("func f[T any](a T) T {", "func f[T any](a T) (_ T) { return;"),
+        ("func (r *Route) f() bool {", "func (r *Route) f() (_ bool) { return;"),
+    ],
+)  # fmt: skip
+def test_hollow_go(signature, stub):
+    (result,) = hollowed(f"{signature}\n\twork()\n}}\n", "go").values()
+    assert result == f"{stub}\n\twork()\n}}\n"
+
+
+def test_go_functions_have_the_name_of_their_type():
+    source = (
+        "func (r *Route) Use(a int) {\n\twork()\n}\n\nfunc (l List[T]) Len() int { return l.n }\n"
+    )
+    assert list(hollowed(source, "go")) == ["Route.Use", "List.Len"]
+    assert "Len() (_ int) { return; return l.n }" in hollowed(source, "go")["List.Len"]
+
+
+@pytest.mark.parametrize(
+    ("start", "name"),
+    [
+        ("function f(a) {", "f"),
+        ("export default async function f(a) {", "f"),
+        ("function* f(a = {}, ...rest) {", "f"),
+        ("const f = (a) => {", "f"),
+        ("export const f = async (a) => {", "f"),
+        ("exports.f = function (a) {", "exports.f"),
+        ("res.f = function f(a) {", "res.f"),
+        ("  f(a) {", "f"),
+        ("  static async #f(a) {", "#f"),
+        ("  get f() {", "f"),
+        ("  f: function (a) {", "f"),
+    ],
+)
+def test_javascript_functions(start, name):
+    indent = start[: len(start) - len(start.lstrip())]
+    source = f"{start}\n{indent}  work();\n{indent}}}\n"
+    assert hollowed(source, "js") == {name: source.replace("{\n", "{ return;\n", 1)}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "if (a) {\n  b();\n}\n",
+        "} else if (a) {\n  b();\n}\n",
+        "for (const a of b) {\n  c();\n}\n",
+        "describe('x', () => {\n  a();\n});\n",
+        "const a = (b + c);\n",
+        "const a = {\n  b: 1,\n};\n",
+        "class A extends B {\n}\n",
+        "  constructor(a) {\n    super(a);\n  }\n",
+        "function f() {\n  // nothing yet\n}\n",
+        "const f = (a) => a + 1;\n",
+    ],
+)
+def test_what_is_not_a_javascript_function(source):
+    assert hollowed(source, "js") == {}
+
+
+def test_typescript_signatures():
+    source = "export function f<T>(\n  a: T,\n  b: string,\n): Promise<T> {\n  work();\n}\n"
+    assert hollowed(source, "ts") == {
+        "f": source.replace("> {\n", "> { return undefined as any;\n"),
+    }
+
+
+def test_new_functions_are_emptied_and_the_edit_next_to_them_is_undone(repo):
+    before = "const a = 1;\nmodule.exports = { a };\n"
+    after = (
+        "const a = 2;\n\n// Doubles it.\nfunction double(x) {\n  return x * 2;\n}\n"
+        "module.exports = { a };\n"
+    )
+    plan = plan_for(repo, "m.js", before, after)
+    assert titles(plan) == [
+        ("hollow", "4-6", "empty the new function double()"),
+        ("revert", "1", "put the old code back"),
+    ]
+    assert plan.probes[1].content.decode() == after.replace("= 2", "= 1")
+    assert plan.skipped == []
+
+
+def test_new_lines_that_are_left_in_place_are_reported(repo):
+    after = "const a = 2;\nfunction f(x) {\n  return x;\n}\nstart();\n"
+    plan = plan_for(repo, "m.js", "const a = 1;\n", after)
+    assert [probe.kind for probe in plan.probes] == ["hollow", "revert"]
+    assert "not its other statements" in plan.skipped[0].reason
+
+
+def test_an_opening_and_its_closing_bracket_are_undone_together(repo):
+    before = "function f(a) {\n  a.b();\n  a.c();\n  a.d();\n}\n"
+    after = "function f(a) {\n  if (a) {\n  a.b();\n  a.c();\n  }\n  a.d();\n}\n"
+    plan = plan_for(repo, "m.js", before, after)
+    assert [probe.content.decode() for probe in plan.probes] == [before]
+
+
+@pytest.mark.parametrize("name", ["m.js", "m.rs", "m.java"])
+def test_what_would_leave_a_bracket_open_is_skipped(repo, name):
+    plan = plan_for(repo, name, "a();\n", "a();\n}\n")
+    assert plan.probes == []
+    assert "brackets" in plan.skipped[0].reason
+
+
+def test_brackets_in_strings_and_comments_do_not_count():
+    assert brace_source.balance((b"f('(', \"[\"); // {\n", b"g({\n")) == (1, 0, 1)
+
+
+def test_a_javascript_name_is_undone_with_its_uses(repo):
+    before = "\n".join(["const a = 1;", "f(a);", "g(a);", "h(a);", ""])
+    after = "\n".join(["const a = 1;", "const max = 5;", "f(a);", "g(a, max);", "h(a);", ""])
+    plan = plan_for(repo, "m.js", before, after)
+    assert [probe.content.decode() for probe in plan.probes] == [
+        before,
+        after.replace("g(a, max)", "g(a)"),
+    ]
+    assert plan.probes[0].title == "remove 1 line, together with the changes at 4"
+
+
+def test_old_code_gets_its_old_definition_back(repo):
+    before = 'const { join } = require("path");\nf();\nmodule.exports = join(a, b);\n'
+    after = 'f();\nmodule.exports = a + "/" + b;\n'
+    plan = plan_for(repo, "m.js", before, after)
+    assert plan.probes[-1].content.decode() == before
+
+
+def test_go_imports_and_variables_are_never_left_unused(repo):
+    before = 'package m\n\nimport (\n\t"os"\n)\n\nfunc F() int {\n\tos.Getpid()\n\treturn 1\n}\n'
+    after = (
+        'package m\n\nimport (\n\t"os"\n\t"strings"\n)\n\nfunc F() int {\n'
+        '\tn := strings.Count("a", "a")\n\tos.Getpid()\n\treturn n\n}\n'
+    )
+    plan = plan_for(repo, "m.go", before, after)
+    assert [probe.content.decode() for probe in plan.probes] == [before]
+
+
+def test_the_same_go_variable_in_two_functions_is_not_mixed_up(repo):
+    body = "func {}() int {{\n\tn := {}\n\tg()\n\treturn n\n}}\n"
+    before = "package m\n\n" + body.format("A", 1) + "\n" + body.format("B", 1)
+    after = before.replace("n := 1", "n, _ := two()").replace("return n", "return n + 1")
+    plan = plan_for(repo, "m.go", before, after)
+    assert len(plan.probes) == 4
+    assert all("together" not in probe.title for probe in plan.probes)
+
+
+def test_removed_functions_are_skipped(repo):
+    before = "f();\n\n// Old.\nfunction old(a) {\n  return a;\n}\n"
+    plan = plan_for(repo, "m.js", before, "f();\n")
+    assert plan.probes == []
+    assert "only removes definitions" in plan.skipped[0].reason

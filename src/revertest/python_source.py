@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from revertest.tangled import Names
+
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -98,50 +100,30 @@ def _is_utf8(source: bytes) -> bool:
     return True
 
 
-def dangling_names(new: bytes, reverted: bytes) -> set[str]:
-    """Names that `reverted` still uses, although it lost their only definition.
-
-    Running it would end in a NameError, which says nothing about what the tests check.
-    """
-    lost = _names(new).bound - _names(reverted).bound
-    return lost & _names(reverted).used.keys()
-
-
-def lines_using(source: bytes, names: set[str]) -> set[int]:
-    used = _names(source).used
-    return {line for name in names for line in used.get(name, ())}
-
-
-@dataclass(frozen=True)
-class _Names:
-    bound: set[str]
-    used: dict[str, list[int]]  # name -> lines
-
-
-@lru_cache(maxsize=4)
-def _names(source: bytes) -> _Names:
+@lru_cache(maxsize=64)
+def names(source: bytes) -> Names:
     tree = parse(source)
     if tree is None:
-        return _Names(set(), {})
+        return Names(frozenset(), {})
     used: dict[str, list[int]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             used.setdefault(node.id, []).append(node.lineno)
-    return _Names(_bound_names(tree), used)
+    return Names(frozenset(_bound_names(tree)), used)
 
 
 def _bound_names(tree: ast.Module) -> set[str]:
-    names: set[str] = set()
+    bound: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            names.add(node.id)
+            bound.add(node.id)
         elif isinstance(node, ast.arg):
-            names.add(node.arg)
+            bound.add(node.arg)
         elif isinstance(node, ast.alias):
-            names.add((node.asname or node.name).split(".")[0])
+            bound.add((node.asname or node.name).split(".")[0])
         elif isinstance(node, (*DEFINITIONS, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
-            names.add(node.name or "")
-    return names
+            bound.add(node.name or "")
+    return bound
 
 
 def only_definitions(block: bytes, imports: bool = False) -> bool:
@@ -151,6 +133,46 @@ def only_definitions(block: bytes, imports: bool = False) -> bool:
     return tree is not None and all(
         isinstance(node, allowed) or _is_docstring(node) for node in tree.body
     )
+
+
+def only_leftovers(block: bytes, new: bytes) -> bool:
+    """True if a removed block held only definitions, imports and variables `new` never reads.
+
+    Values that call something are not counted, because the call itself may have mattered.
+    """
+    tree = parse(block)
+    used = names(new).used
+    return tree is not None and all(
+        isinstance(node, (*DEFINITIONS, ast.Import, ast.ImportFrom))
+        or _is_docstring(node)
+        or _is_unread_variable(node, used)
+        for node in tree.body
+    )
+
+
+def _is_unread_variable(node: ast.stmt, used: dict[str, list[int]]) -> bool:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return False
+    acts = (ast.Call, ast.Await, ast.Yield, ast.YieldFrom)
+    return all(
+        isinstance(target, ast.Name) and target.id not in used and not target.id.startswith("__")
+        for target in targets
+    ) and not any(isinstance(child, acts) for child in ast.walk(node))
+
+
+def in_class_body(source: bytes, line: int) -> bool:
+    """True if a line belongs to a class directly. What is set there can be read from anywhere."""
+    tree = parse(source)
+    around = [
+        node
+        for node in (ast.walk(tree) if tree else ())
+        if isinstance(node, DEFINITIONS) and _first_line(node) <= line <= (node.end_lineno or 0)
+    ]
+    return bool(around) and isinstance(max(around, key=_first_line), ast.ClassDef)
 
 
 def has_loose_code(block: bytes) -> bool:

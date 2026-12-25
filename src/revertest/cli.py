@@ -132,9 +132,10 @@ def run_probes(root: Path, base: str, head: str, settings: Settings, plan: Plan)
 
     def on_result(result: ProbeResult) -> None:
         nonlocal done
-        done += 1
+        done += result.probe.kind != "group"
+        count = "together" if result.probe.kind == "group" else f"{done}/{len(plan.probes)}"
         note = f" ({result.note})" if result.note else ""
-        say(f"  [{done}/{len(plan.probes)}] {result.verdict:<12} "
+        say(f"  [{count}] {result.verdict:<12} "
             f"{result.probe.location}  {result.probe.title}{note}")  # fmt: skip
 
     results = []

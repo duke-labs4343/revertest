@@ -54,6 +54,10 @@ def is_source(path: str) -> bool:
     return PurePosixPath(path).suffix in SOURCE_EXTENSIONS
 
 
+def uses_braces(path: str) -> bool:
+    return "//" in SOURCE_EXTENSIONS.get(PurePosixPath(path).suffix, ())
+
+
 def only_comments(path: str, lines: list[bytes]) -> bool:
     prefixes = SOURCE_EXTENSIONS.get(PurePosixPath(path).suffix, ())
     texts = (line.decode(errors="replace").strip() for line in lines)
