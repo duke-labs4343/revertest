@@ -26,27 +26,30 @@ looks at the result.
 
 ## On real code
 
-A recent change in structlog makes async log calls remember [which thread they came
-from](https://github.com/hynek/structlog/commit/ba04ac2), and clears that again after each call:
+structlog [fixed a bug](https://github.com/hynek/structlog/commit/ba04ac2) where async log calls
+reported the wrong thread. The change comes with a good test, for `ainfo()`:
 
 ```console
 $ revertest check ba04ac2~1 --head ba04ac2 --test "PYTHONPATH=src python -m pytest -q -x tests"
 
 UNNOTICED: the tests still pass with this undone
 
-  src/structlog/_native.py:78  remove 1 line
+  src/structlog/_native.py:64-67  remove 4 lines, together with the changes at 78
+    +    # Capture thread-specific info before handing off to the executor.
+    +    thread_token = _ASYNC_CALLING_THREAD.set(
+    +        (threading.get_ident(), threading.current_thread().name)
+    +    )
     +        _ASYNC_CALLING_THREAD.reset(thread_token)
-
-  src/structlog/_native.py:199  remove 1 line
-    +                _ASYNC_CALLING_THREAD.reset(thread_token)
 ...
-12 of 18 probed changes are noticed by the tests (5 unnoticed, 1 inconclusive).
+11 of 18 probed changes are noticed by the tests (6 unnoticed, 1 inconclusive).
 ```
 
-The change is right, but nothing would catch it if one of these lines got lost later. Without them,
-a log call that follows in a worker thread can claim to come from `MainThread`. Running both versions
-by hand confirmed that. [The field notes](docs/field-notes.md) have the results for 58 commits of 13
-projects, and what revertest got wrong along the way.
+These lines fix the same bug in `aexception()`. If they got lost later, that call would report
+`asyncio_0` instead of `MainThread` again, and no test would fail. Running both versions by hand
+confirmed it.
+
+[The field notes](docs/field-notes.md) have the results for 58 commits of 13 projects, and what
+revertest got wrong along the way.
 
 ## Try it
 
