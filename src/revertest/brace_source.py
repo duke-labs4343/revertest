@@ -48,9 +48,17 @@ JS_FUNCTIONS = [
     ),
 ]  # fmt: skip
 NOT_A_METHOD = {
-    "if", "for", "while", "switch", "catch", "with", "function", "return", "await", "constructor",
+    "if", "for", "while", "switch", "catch", "with", "function", "return", "await", "async",
+    "constructor",
 }  # fmt: skip
-JS_BODY = re.compile(r"(?P<head>\s*(?::[^{]+?)?\s*(?:=>\s*)?)\{(?P<body>.*)", re.DOTALL)
+# const f = x => {
+JS_BARE_ARROW = re.compile(
+    r"\s*(?:export\s+)?(?:const|let|var)\s+(?P<name>[\w$]+)\s*=\s*(?:async\s+)?[\w$]+(?=\s*=>)"
+)
+# A brace right after the colon opens a type. One after a bracket opens a value.
+JS_BODY = re.compile(
+    r"(?P<head>\s*(?::\s*[^\s{][^{]*?)?\s*(?:=>\s*)?(?<![(\[,=]))\{(?P<body>.*)", re.DOTALL
+)
 GO_TYPE_WORDS = {"chan", "func", "map", "struct", "interface"}
 
 COMMENT_LINE = re.compile(r"\s*(//|/\*|\*/|\* |\*$)")
@@ -99,7 +107,8 @@ def _function_at(lines: list[str], start: int, lang: str) -> Function | None:
     match = _match_start(lines[start], lang)
     if match is None:
         return None
-    close = _closing_paren(lines, start, match.end())
+    bare = match.re is JS_BARE_ARROW
+    close = (start, match.end()) if bare else _closing_paren(lines, start, match.end())
     if close is None:
         return None
     end, column = close
@@ -109,7 +118,7 @@ def _function_at(lines: list[str], start: int, lang: str) -> Function | None:
         return None
     head, body = split
     if body.strip():
-        if not body.rstrip().rstrip(",;)").endswith("}"):
+        if body.strip().startswith("}") or not body.rstrip().rstrip(",;)").endswith("}"):
             return None
         last = end
     else:
@@ -118,9 +127,8 @@ def _function_at(lines: list[str], start: int, lang: str) -> Function | None:
             return None
     groups = match.groupdict()
     name = f"{groups['owner']}.{groups['name']}" if groups.get("owner") else groups["name"]
-    signature = "".join(lines[start:end])[match.end() :] + line[:column]
-    if start == end:
-        signature = line[match.end() : column]
+    first_column = match.start("name")
+    signature = "".join([*lines[start:end], line[:column]])[first_column:]
     stub = f"{line[:column]}{head}{{{STUBS[lang]}{body}"
     return Function(name, start + 1, last + 1, signature, end + 1, stub)
 
@@ -128,7 +136,7 @@ def _function_at(lines: list[str], start: int, lang: str) -> Function | None:
 def _match_start(line: str, lang: str) -> re.Match | None:
     if lang == GO:
         return GO_FUNCTION.match(line)
-    for pattern in JS_FUNCTIONS:
+    for pattern in (JS_BARE_ARROW, *JS_FUNCTIONS):
         match = pattern.match(line)
         if match and match["name"] not in NOT_A_METHOD:
             return match

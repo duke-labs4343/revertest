@@ -59,6 +59,7 @@ def test_go_functions_have_the_name_of_their_type():
         ("function* f(a = {}, ...rest) {", "f"),
         ("const f = (a) => {", "f"),
         ("export const f = async (a) => {", "f"),
+        ("const f = a => {", "f"),
         ("exports.f = function (a) {", "exports.f"),
         ("res.f = function f(a) {", "res.f"),
         ("  f(a) {", "f"),
@@ -86,6 +87,11 @@ def test_javascript_functions(start, name):
         "  constructor(a) {\n    super(a);\n  }\n",
         "function f() {\n  // nothing yet\n}\n",
         "const f = (a) => a + 1;\n",
+        "const f = (a) => ({\n  a,\n});\n",
+        "const f = (a) => ({ a });\n",
+        "function f() {}\n",
+        "  async (a) => {\n    b();\n  },\n",
+        "function f(): {\n  a: string;\n} {\n  return b;\n}\n",
     ],
 )
 def test_what_is_not_a_javascript_function(source):
