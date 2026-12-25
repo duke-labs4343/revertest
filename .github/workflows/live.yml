@@ -1,0 +1,57 @@
+# Started by hand, because it costs money: the benchmark in bench/ against the real Grok.
+name: Live run with Grok
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Names from bench/cases.json (empty for all of them)
+        default: ""
+      budget:
+        description: Most that this run may cost, in US dollars
+        default: "2.00"
+      gaps_only:
+        description: Only confirm that the gaps are there, without asking Grok
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: live-run
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: pip install uv
+      - name: Run the benchmark
+        run: python bench/run.py --budget "$BUDGET" ${GAPS_ONLY:+--gaps-only} $CASES
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          BUDGET: ${{ inputs.budget }}
+          CASES: ${{ inputs.cases }}
+          GAPS_ONLY: ${{ inputs.gaps_only && 'yes' || '' }}
+      - if: always()
+        run: cat bench-results/results.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: |
+            bench-results/results.*
+            bench-results/*.json
+            bench-results/*.log
+            bench-results/tests

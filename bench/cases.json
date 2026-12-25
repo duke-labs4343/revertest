@@ -1,0 +1,123 @@
+[
+  {
+    "name": "structlog-aexception",
+    "repo": "https://github.com/hynek/structlog",
+    "commit": "ba04ac2",
+    "part": "src/structlog/_native.py:64-67",
+    "expect": "test",
+    "why": "The thread fix in ainfo() is tested. The same fix in aexception() is not.",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv . pytest==9.2.0 pytest-asyncio==1.5.0 pretend==1.0.9 freezegun==1.5.5 time-machine==3.6.0",
+    "test": "PYTHONPATH=src $REPO/.venv/bin/python -m pytest -q -x tests"
+  },
+  {
+    "name": "tenacity-async-wait",
+    "repo": "https://github.com/jd/tenacity",
+    "commit": "b6201ec",
+    "part": "tenacity/asyncio/__init__.py:155-157",
+    "expect": "test",
+    "why": "A wait strategy that counts as false works in normal code, and has a test there. The async copy has none.",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv pytest==9.2.0 tornado==6.6.2 typeguard==4.7.0",
+    "test": "PYTHONPATH=. $REPO/.venv/bin/python -m pytest -q -x tests"
+  },
+  {
+    "name": "boltons-extend-itself",
+    "repo": "https://github.com/mahmoud/boltons",
+    "commit": "8a49b74",
+    "part": "boltons/urlutils.py:1229",
+    "expect": "test",
+    "why": "The same line was fixed in two copies of a class, and only one copy has a test.",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv pytest==9.2.0",
+    "test": "PYTHONPATH=. $REPO/.venv/bin/python -m pytest -q -x tests -k 'not socketutils'"
+  },
+  {
+    "name": "mux-metadata-contains",
+    "repo": "https://github.com/gorilla/mux",
+    "commit": "10f71ea",
+    "part": "route.go:149-152",
+    "expect": "test",
+    "why": "One of five new methods has no test.",
+    "prepare": "go mod download && go vet .",
+    "test": "go test ./..."
+  },
+  {
+    "name": "mux-omit-router",
+    "repo": "https://github.com/gorilla/mux",
+    "commit": "fe14465",
+    "part": "mux.go:293-296",
+    "expect": "test",
+    "why": "The new option is tested by setting the field. The method that users call is not.",
+    "prepare": "go mod download && go vet .",
+    "test": "go test ./..."
+  },
+  {
+    "name": "fastify-content-type",
+    "repo": "https://github.com/fastify/fastify",
+    "commit": "8232814",
+    "part": "lib/reply.js:400",
+    "expect": "test",
+    "why": "One of several places that now tidy up a content type before they look up its schema.",
+    "prepare": "npm install --ignore-scripts --no-audit --no-fund --loglevel=error",
+    "link": "node_modules",
+    "test": "node --test --test-reporter=dot test/*.test.js test/internals/*.test.js"
+  },
+  {
+    "name": "bitflags-external",
+    "repo": "https://github.com/bitflags/bitflags",
+    "commit": "80f2193",
+    "part": "src/lib.rs:615-616",
+    "expect": "test",
+    "why": "The new method is in both forms of the bitflags! macro. The tests use one of them.",
+    "prepare": "cargo fetch",
+    "test": "cargo test --lib --tests --all-features"
+  },
+  {
+    "name": "log-key-order",
+    "repo": "https://github.com/rust-lang/log",
+    "commit": "0d71d3c",
+    "part": "src/kv/key.rs:117-119",
+    "expect": "test",
+    "why": "The new ordering of keys has no test, and cmp() right next to it was still wrong in this commit.",
+    "prepare": "cargo fetch",
+    "test": "cargo test --lib --tests --features kv_unstable,kv_unstable_std,kv_unstable_sval"
+  },
+  {
+    "name": "tenacity-leftover",
+    "repo": "https://github.com/jd/tenacity",
+    "commit": "26f719d",
+    "part": "tenacity/asyncio/__init__.py:124 (deleted lines)",
+    "expect": "not testable",
+    "why": "Removes a variable that nothing used.",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv pytest==9.2.0 tornado==6.6.2 typeguard==4.7.0",
+    "test": "PYTHONPATH=. $REPO/.venv/bin/python -m pytest -q -x tests"
+  },
+  {
+    "name": "boltons-leftover",
+    "repo": "https://github.com/mahmoud/boltons",
+    "commit": "922e7b2",
+    "part": "boltons/fileutils.py:533 (deleted lines)",
+    "expect": "not testable",
+    "why": "Removes a variable that nothing used.",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv pytest==9.2.0",
+    "test": "PYTHONPATH=. $REPO/.venv/bin/python -m pytest -q -x tests -k 'not socketutils'"
+  },
+  {
+    "name": "cobra-same-condition",
+    "repo": "https://github.com/spf13/cobra",
+    "commit": "4af7b64",
+    "part": "completions.go:378",
+    "expect": "not testable",
+    "why": "The same condition, written in another way.",
+    "prepare": "go mod download && go vet .",
+    "test": "go test -skip TestFailGen ./..."
+  },
+  {
+    "name": "itoa-unchecked",
+    "repo": "https://github.com/dtolnay/itoa",
+    "commit": "cbdcfb6",
+    "part": "src/lib.rs:176",
+    "expect": "not testable",
+    "why": "Skips a bounds check. It is faster, and does the same.",
+    "prepare": "cargo fetch",
+    "test": "cargo test --lib --tests"
+  }
+]
