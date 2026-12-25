@@ -27,12 +27,15 @@ class ChangedFile:
     is_regular: bool = True  # False for symbolic links and submodules
 
 
-def git(repo: Path, *args: str) -> bytes:
+def git(repo: Path, *args: str, index: Path | None = None) -> bytes:
     env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS}
+    if index:
+        env["GIT_INDEX_FILE"] = str(index)
     result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env)
     if result.returncode != 0:
         message = result.stderr.decode(errors="replace").strip()
-        raise GitError(f"git {args[0]} failed: {message}")
+        command = next(arg for arg in args if arg != "-c" and "=" not in arg)
+        raise GitError(f"git {command} failed: {message}")
     return result.stdout
 
 
@@ -72,11 +75,22 @@ def merge_base(repo: Path, base: str, head: str) -> str:
 
 
 def snapshot_uncommitted(repo: Path) -> str:
-    """Return a commit that holds the uncommitted changes, without touching the checkout."""
-    commit = git(repo, "stash", "create").decode().strip()
-    if not commit:
-        raise GitError("there are no uncommitted changes to tracked files")
-    return commit
+    """Return a commit that holds the uncommitted changes, without touching the checkout.
+
+    New files count too, unless git ignores them. `git stash create` would leave them out.
+    """
+    with tempfile.TemporaryDirectory(prefix="revertest-") as folder:
+        index = Path(folder) / "index"
+        current = repo / git(repo, "rev-parse", "--git-path", "index").decode().rstrip("\n")
+        if current.exists():
+            shutil.copyfile(current, index)
+        git(repo, "add", "--all", index=index)
+        tree = git(repo, "write-tree", index=index).decode().strip()
+    if tree == git(repo, "rev-parse", "HEAD^{tree}").decode().strip():
+        raise GitError("there are no uncommitted changes")
+    # The commit is never on a branch, so it must not depend on the user's git identity.
+    who = ["-c", "user.name=revertest", "-c", "user.email=revertest@localhost"]
+    return git(repo, *who, "commit-tree", tree, "-p", "HEAD", "-m", "snapshot").decode().strip()
 
 
 def changed_files(repo: Path, base: str, head: str) -> list[ChangedFile]:

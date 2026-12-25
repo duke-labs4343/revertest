@@ -30,6 +30,7 @@ class Report:
     skipped: list[Skipped]
     proofs: list[Proof] = field(default_factory=list)
     skipped_tests: int = 0
+    usage: dict[str, float] | None = None  # requests, tokens and cost, if a model was asked
 
     def with_verdict(self, verdict: str) -> list[ProbeResult]:
         return [result for result in self.results if result.verdict == verdict]
@@ -90,13 +91,17 @@ class Report:
                 for result in self.results
             ],
             "skipped": [vars(skipped) for skipped in self.skipped],
+            "usage": self.usage,
             "proofs": [
                 {
                     "location": proof.probe.location,
                     "status": proof.status,
                     "detail": proof.detail,
                     "test_path": proof.test.path if proof.test else None,
-                    "rejected_attempts": [a.problem for a in proof.attempts if a.problem],
+                    "attempts": [
+                        {"path": a.candidate.path, "code": a.candidate.code, "problem": a.problem}
+                        for a in proof.attempts
+                    ],
                 }
                 for proof in self.proofs
             ],

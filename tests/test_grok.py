@@ -24,7 +24,12 @@ def reply(text, **extra):
                 "content": [{"type": "output_text", "text": text, "annotations": []}],
             },
         ],
-        "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+            "cost_in_usd_ticks": 3_200_000,
+        },
         **extra,
     }
 
@@ -37,6 +42,7 @@ def server():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.server.requests.append((self.path, dict(self.headers), body))
+            self.server.before_answer()
             status, headers, payload = self.server.answers.pop(0)
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(status)
@@ -49,7 +55,8 @@ def server():
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.requests, server.answers = [], []
+    server.handle_error = lambda *args: None  # a client that hangs up, in the timeout test
+    server.requests, server.answers, server.before_answer = [], [], lambda: None
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -81,7 +88,12 @@ def test_request_and_answer(server, client):
             "format": {"type": "json_schema", "name": "thing", "schema": SCHEMA, "strict": True}
         },
     }
-    assert (client.usage.requests, client.usage.input_tokens) == (1, 100)
+    assert vars(client.usage) == {
+        "requests": 1,
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "dollars": pytest.approx(0.00032),  # 100 tokens at $2 and 20 at $6 a million
+    }
 
 
 def test_rate_limit_is_retried_after_the_requested_wait(server, client):
@@ -98,6 +110,24 @@ def test_gives_up_in_the_end(server, client):
     server.answers = [(500, {}, b"down")] * 4
     with pytest.raises(GrokError, match="gave up after 4 attempts. HTTP 500: down"):
         client.ask(MESSAGES, "thing", SCHEMA)
+
+
+def test_a_timeout_is_not_retried_because_the_first_try_may_cost_money(server, client):
+    client.timeout = 0.2
+    release = threading.Event()
+    server.before_answer = release.wait
+    server.answers = [(200, {}, reply('{"a": 1}'))]
+    with pytest.raises(GrokError, match="no answer within"):
+        client.ask(MESSAGES, "thing", SCHEMA)
+    release.set()
+    assert len(server.requests) == 1
+
+
+def test_the_answer_can_be_limited(server):
+    client = GrokClient("test-key", base_url=server.url, max_output_tokens=500)
+    server.answers = [(200, {}, reply('{"a": 1}'))]
+    client.ask(MESSAGES, "thing", SCHEMA)
+    assert server.requests[0][2]["max_output_tokens"] == 500
 
 
 def test_a_bad_request_is_not_retried(server, client):

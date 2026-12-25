@@ -1,0 +1,13 @@
+{
+  "name": "revertest",
+  "version": "0.2.0",
+  "description": "Check that the tests really test the change. Undoes each part of your branch, reruns the tests, and has Grok write tests for the parts that nothing notices.",
+  "author": {
+    "name": "duke-labs4343",
+    "url": "https://github.com/duke-labs4343"
+  },
+  "homepage": "https://github.com/duke-labs4343/revertest",
+  "repository": "https://github.com/duke-labs4343/revertest",
+  "license": "MIT",
+  "keywords": ["revertest"]
+}

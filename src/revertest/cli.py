@@ -12,7 +12,7 @@ from pathlib import Path
 
 from revertest import __version__, demo, git
 from revertest.grok import DEFAULT_MODEL, GrokClient, GrokError
-from revertest.probes import Plan, build_plan
+from revertest.probes import Plan, Probe, build_plan
 from revertest.prove import GrokWriter, Proof, Writer, first_messages, prove
 from revertest.report import Report, as_markdown, as_text
 from revertest.runner import ProbeResult, Settings, SetupError, check, open_workspace, run_baseline
@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument("base", nargs="?", help="what to compare with (default: the main branch)")
     shared.add_argument("--head", default="HEAD", help="the change to check (default: HEAD)")
     shared.add_argument("--uncommitted", action="store_true",
-                        help="include uncommitted changes to tracked files")  # fmt: skip
+                        help="include uncommitted changes and new files")  # fmt: skip
     shared.add_argument("--test", metavar="CMD", help="test command (default: guessed)")
     shared.add_argument("--setup", metavar="CMD", help="run once in each temporary checkout")
     shared.add_argument("--link", metavar="PATH", action="append", default=[],
@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument("--include", metavar="GLOB", action="append", default=[],
                         help="probe files that would be skipped, such as '*.sql'")  # fmt: skip
     shared.add_argument("--exclude", metavar="GLOB", action="append", default=[])
+    shared.add_argument("--only", metavar="FILE:LINES", action="append", default=[],
+                        help="probe just this part, named as in the report")  # fmt: skip
     shared.add_argument("--timeout", type=float, metavar="SECONDS",
                         help="for one test run (default: four times the first run)")  # fmt: skip
     shared.add_argument("--jobs", type=int, default=1, metavar="N",
@@ -79,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="tries for each gap (default: 3)")  # fmt: skip
     cmd.add_argument("--model", default=DEFAULT_MODEL)
     cmd.add_argument("--effort", choices=["low", "medium", "high", "xhigh"])
+    cmd.add_argument("--max-output-tokens", type=int, metavar="N",
+                     help="limit for one answer, reasoning included")  # fmt: skip
     cmd.add_argument("--out", type=Path, default=Path(".revertest"), metavar="DIR",
                      help="where proven tests go (default: .revertest)")  # fmt: skip
     cmd.add_argument("--dry-run", action="store_true",
@@ -125,7 +129,21 @@ def prepare(args: argparse.Namespace) -> tuple[Path, str, str, Settings, Plan]:
         jobs=max(1, args.jobs),
     )
     plan = build_plan(root, base, head, args.include, args.exclude)
+    if args.only:
+        plan = Plan(choose(plan.probes, args.only))
     return root, base, head, settings, plan
+
+
+def choose(probes: list[Probe], names: list[str]) -> list[Probe]:
+    """The probes with these names. "a.py:1, 3" names two that were judged together."""
+    wanted = set()
+    for name in names:
+        path, _, lines = name.rpartition(":")
+        parts = {f"{path}:{line}" for line in lines.split(", ")}
+        if missing := parts - {probe.location for probe in probes}:
+            raise SetupError(f"no part is called {min(missing)}; `check --list` shows the names")
+        wanted |= parts
+    return [probe for probe in probes if probe.location in wanted]
 
 
 def _make_room(path: Path) -> None:
@@ -196,7 +214,9 @@ def run_prove(args: argparse.Namespace) -> int:
     # Before the test runs, so that a missing key does not cost anybody ten minutes.
     writer = None
     if not args.dry_run:
-        writer = GrokWriter(GrokClient.from_environment(args.model, args.effort))
+        writer = GrokWriter(
+            GrokClient.from_environment(args.model, args.effort, args.max_output_tokens)
+        )
     root, base, head, settings, plan = prepare(args)
     report = run_probes(root, base, head, settings, plan)
     print(as_text(report))
@@ -220,8 +240,9 @@ def run_prove(args: argparse.Namespace) -> int:
                 ]
                 save_tests(args.out, report.proofs)
                 usage = writer.client.usage
+                report.usage = vars(usage)
                 say(f"{usage.requests} requests to {args.model}: {usage.input_tokens} tokens in, "
-                    f"{usage.output_tokens} out.")  # fmt: skip
+                    f"{usage.output_tokens} out, ${usage.dollars:.2f}.")  # fmt: skip
     write_reports(args, report)
     return OK
 
@@ -236,6 +257,9 @@ def prove_one(workspace, result: ProbeResult, writer: Writer, attempts: int) -> 
 def save_tests(folder: Path, proofs: list[Proof]) -> None:
     """Write proven tests outside the test suite. Moving them in is for a person to decide."""
     taken = set()
+    if any(proof.test for proof in proofs) and not folder.exists():
+        folder.mkdir(parents=True)
+        (folder / ".gitignore").write_text("*\n")  # `--uncommitted` must not pick these up
     for proof in proofs:
         if not proof.test:
             continue

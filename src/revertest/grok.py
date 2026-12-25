@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 DEFAULT_BASE_URL = "https://api.grok.com/v1"
 DEFAULT_MODEL = "grok-4.7"
 RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
+TICKS_PER_DOLLAR = 10**10
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -30,6 +31,7 @@ class Usage:
     requests: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    dollars: float = 0.0  # as the API reports it
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -44,6 +46,7 @@ class GrokClient:
     api_key: str = field(repr=False)
     model: str = DEFAULT_MODEL
     effort: str | None = None
+    max_output_tokens: int | None = None  # for one answer, with the reasoning before it
     base_url: str = DEFAULT_BASE_URL
     timeout: float = 600.0  # grok-4.7 reasons before it answers
     attempts: int = 4
@@ -60,7 +63,12 @@ class GrokClient:
         self._opener = urllib.request.build_opener(*handlers)
 
     @classmethod
-    def from_environment(cls, model: str | None = None, effort: str | None = None) -> GrokClient:
+    def from_environment(
+        cls,
+        model: str | None = None,
+        effort: str | None = None,
+        max_output_tokens: int | None = None,
+    ) -> GrokClient:
         api_key = os.environ.get("XAI_API_KEY", "").strip()
         if not api_key:
             raise GrokError("XAI_API_KEY is not set. Create a key at https://console.x.ai")
@@ -68,6 +76,7 @@ class GrokClient:
             api_key=api_key,
             model=model or DEFAULT_MODEL,
             effort=effort,
+            max_output_tokens=max_output_tokens,
             base_url=os.environ.get("XAI_BASE_URL") or DEFAULT_BASE_URL,
         )
 
@@ -82,6 +91,8 @@ class GrokClient:
         }
         if self.effort:
             body["reasoning"] = {"effort": self.effort}
+        if self.max_output_tokens:
+            body["max_output_tokens"] = self.max_output_tokens
         return body
 
     def ask(self, messages: list[dict], name: str, schema: dict) -> dict:
@@ -91,6 +102,7 @@ class GrokClient:
         self.usage.requests += 1
         self.usage.input_tokens += usage.get("input_tokens") or 0
         self.usage.output_tokens += usage.get("output_tokens") or 0
+        self.usage.dollars += (usage.get("cost_in_usd_ticks") or 0) / TICKS_PER_DOLLAR
         try:
             answer = json.loads(output_text(response))
         except json.JSONDecodeError as error:
@@ -120,7 +132,10 @@ class GrokClient:
                 if error.code not in RETRY_STATUSES:
                     raise GrokError(problem) from None
                 wait = _retry_after(error.headers.get("Retry-After")) or wait
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            except TimeoutError:
+                # Grok may still have worked on it, and charged for it. Asking again could too.
+                raise GrokError(f"no answer within {self.timeout:.0f} seconds") from None
+            except (urllib.error.URLError, ConnectionError) as error:
                 problem = str(getattr(error, "reason", error))
             except json.JSONDecodeError:
                 raise GrokError("the API sent something other than JSON") from None

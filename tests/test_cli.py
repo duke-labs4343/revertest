@@ -62,6 +62,49 @@ def test_uncommitted_changes(shop, capsys):
     assert capsys.readouterr().out == "shop.py:19  put the old code back\n"
 
 
+def test_uncommitted_new_files_count_and_ignored_ones_do_not(repo, monkeypatch, capsys):
+    repo.commit({"a.py": "x = 1\n", ".gitignore": "junk.py\n"})
+    repo.write({"new.py": "def f():\n    return 1\n", "junk.py": "y = 2\n", "a.py": "x = 2\n"})
+    before = repo.git("status", "--porcelain")
+    monkeypatch.chdir(repo.path)
+    # A snapshot must not need a name and an email address in the git configuration.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    assert cli.main(["check", "HEAD", "--uncommitted", "--list", "--test", "x"]) == 0
+    listed = capsys.readouterr().out
+    assert "a.py:1" in listed and "new.py:1-2" in listed and "junk.py" not in listed
+    assert repo.git("status", "--porcelain") == before
+
+
+def test_no_uncommitted_changes(shop, capsys):
+    assert cli.main(["check", "HEAD", "--uncommitted", "--test", "x"]) == 2
+    assert "there are no uncommitted changes" in capsys.readouterr().err
+
+
+def test_a_second_look_at_one_gap_after_writing_its_test(shop, capsys):
+    check = ["check", "HEAD~1", "--uncommitted", "--only", "shop.py:15-19", "--test", UNITTEST]
+    weak, good = demo.CANNED_TESTS
+    (shop / weak.path).write_text(weak.code)
+    assert cli.main([*check, "--strict"]) == 1
+    assert "0 of 1 probed changes" in capsys.readouterr().out
+    (shop / good.path).write_text(good.code)
+    assert cli.main([*check, "--strict"]) == 0
+    assert "1 of 1 probed changes" in capsys.readouterr().out
+
+
+def test_only_takes_the_names_from_the_report(repo, monkeypatch, capsys):
+    base = repo.commit({"m.py": "x = [1]\ny = 0\nx.append(2)\n\nz = 1\n"})
+    repo.commit({"m.py": "x = {1}\ny = 0\nx.add(2)\n\nz = 2\n"})
+    monkeypatch.chdir(repo.path)
+    check = ["check", base, "--list", "--test", "x", "--only"]
+    assert cli.main([*check, "m.py:1, 3"]) == 0  # two parts that were judged together
+    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == [
+        "m.py:1",
+        "m.py:3",
+    ]
+    assert cli.main([*check, "m.py:2"]) == 2
+    assert "no part is called m.py:2" in capsys.readouterr().err
+
+
 def test_base_and_test_command_are_guessed(shop, capsys):
     git = ["git", "-C", str(shop)]
     subprocess.run([*git, "checkout", "--quiet", "-b", "feature"], check=True)
