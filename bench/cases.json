@@ -130,5 +130,15 @@
     "prepare": "npx --yes pnpm@11.24.0 install --frozen-lockfile --ignore-scripts",
     "link": "node_modules",
     "test": "npx vitest run --bail 1"
+  },
+  {
+    "name": "xai-sdk-video-start",
+    "repo": "https://github.com/xai-org/xai-sdk-python",
+    "commit": "dbe16ef",
+    "part": "src/xai_sdk/sync/video.py:233-235",
+    "expect": "test",
+    "why": "Videos can have a last frame and keyframes. That is tested for generate() and prepare(), but not for start().",
+    "prepare": "uv venv -q -p 3.13 .venv && uv pip install -q -p .venv 'protobuf<7' 'grpcio>=1.72.1,<2' googleapis-common-protos 'pydantic<3' 'requests<3' 'aiohttp<4' 'packaging<26' 'opentelemetry-sdk<2' typing-extensions pytest==9.2.0 pytest-asyncio==1.5.0 pytest-xdist==3.9.0 portpicker==1.6.0",
+    "test": "PYTHONPATH=src $REPO/.venv/bin/python -m pytest -q -x -n 8 tests"
   }
 ]

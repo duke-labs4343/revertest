@@ -3,7 +3,7 @@
 Each case is a part of a real commit that no test in the project notices. For eight of the first
 twelve, a test should exist. The other four change nothing that a user of the code could see, and
 the right answer is that there is nothing to test. Those twelve cases and the expected answers were
-fixed before the first run. The one from xAI's own SDK was added later.
+fixed before the first run. The two from xAI's own SDKs were added later.
 
     python bench/run.py --gaps-only          # only confirm that the gaps are there; needs no key
     XAI_API_KEY=... python bench/run.py      # the real thing
