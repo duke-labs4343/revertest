@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>revertest: what would your tests miss?</title>
+<meta name="description" content="revertest undoes each part of a change and runs the tests again. If they still pass, nothing checks that part. Grok then writes the missing test, and revertest proves it.">
+<meta property="og:title" content="revertest: what would your tests miss?">
+<meta property="og:description" content="Undo each part of a change, run the tests again, and see which parts nothing checks. Then have Grok write the missing test, and prove it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Spectral:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--soft:light-dark(#5a5964,#a6a5b6);--line:light-dark(#dcdce4,#2c2e42);--panel:light-dark(#f3f3f7,#161827);--blue:light-dark(#1d2bd8,#8f9aff);--field:#1d2bd8;--del:light-dark(#fbe3e3,#3a1a22);--add:light-dark(#e2f1e4,#15301f)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:500;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,56px);max-width:22ch}
+h2{font-size:clamp(27px,3.4vw,38px);max-width:24ch}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0;max-width:66ch}
+a{color:inherit;text-underline-offset:3px}
+a:hover{color:var(--blue)}
+code,pre{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13.5px;font-variant-ligatures:none}
+nav{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;font-weight:500;margin-bottom:clamp(28px,5vw,60px)}
+nav b{font:600 22px Spectral,Georgia,serif;margin-right:auto}
+.lead{font-size:18px;margin:18px 0 32px;color:var(--soft)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button{font:500 15px Inter,system-ui,sans-serif;color:inherit;background:none;border:1px solid var(--line);min-height:44px;padding:0 16px;cursor:pointer;border-radius:4px}
+button:hover{border-color:var(--blue)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:-1px}
+.tabs button{border-radius:4px 4px 0 0}
+.tabs [aria-selected=true]{background:var(--field);border-color:var(--field);color:#fff}
+.desk{border:1px solid var(--line);background:var(--bg)}
+.top{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;padding:18px 20px;background:var(--field);color:#fff}
+.top p{flex:1 1 380px;max-width:none}.top a:hover{color:#fff}
+.top button{background:#fff;color:#1d2bd8;border-color:#fff}
+.part{display:grid;grid-template-columns:minmax(0,1fr) 250px;border-top:1px solid var(--line)}
+.diff{overflow-x:auto;padding:14px 0}
+.diff h3{font:600 13.5px "JetBrains Mono",ui-monospace,monospace;padding:0 20px 6px;margin:0;color:var(--soft)}
+.diff pre{margin:0;width:max-content;min-width:100%;line-height:1.55}
+.diff span{display:block;padding:0 20px}
+.d{background:var(--del)}.a{background:var(--add)}
+.gone .a{text-decoration:line-through;opacity:.4;background:none}
+.gone .d{background:var(--add)}
+.side{padding:14px 20px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.side p{font-size:15px;line-height:1.45}
+.miss{background:var(--field);color:#fff}
+.miss button{border-color:#fff}
+.test{grid-column:1/-1;border-top:1px solid var(--line);padding:0 20px}
+.test summary{padding:12px 0;font-weight:500;cursor:pointer}
+.test pre{overflow-x:auto;background:var(--panel);padding:16px 20px;margin:10px 0 20px;line-height:1.55}
+.note{font-size:14px;color:var(--soft);margin-top:12px}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,5vw,72px);align-items:start}
+.two p+p{margin-top:14px}
+.blue{background:var(--field);color:#fff}.blue a:hover{color:#fff}
+ol{margin:0;padding:0;list-style:none;counter-reset:n}
+ol li{counter-increment:n;display:grid;grid-template-columns:44px minmax(0,1fr);padding:16px 0;border-top:1px solid #ffffff55;font-size:18px}
+ol li::before{content:counter(n);font:500 26px/1.1 Spectral,serif}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px 10px 0;border-top:1px solid var(--line);vertical-align:top}
+th{font-weight:600;border:0}
+td:nth-child(3){white-space:nowrap}
+.ok{font-weight:600;color:var(--blue)}
+.code{background:var(--panel);padding:16px 20px;overflow-x:auto;margin:0;line-height:1.6}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.cards div{display:flex;flex-direction:column}.cards pre{flex:1;margin-top:10px}
+.cards p{color:var(--soft);font-size:15px}
+.bar{display:flex;height:64px;margin:28px 0 10px}
+.bar i{display:block}
+.key{display:flex;flex-wrap:wrap;gap:6px 28px;font-size:15px}
+.key b{font-weight:600}
+.k1{background:var(--line)}.k2{background:var(--field)}.k3{background:light-dark(#9a99a8,#6b6a80)}
+.finds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;margin-top:36px}
+footer{color:var(--soft);font-size:15px;border-top:1px solid var(--line)}
+section h2+*{margin-top:18px}
+@media(max-width:860px){.part{grid-template-columns:minmax(0,1fr)}.side{border-left:0;flex-direction:row;flex-wrap:wrap;align-items:center;padding-top:0}.side p{flex:1 1 200px}.miss.side{padding-top:14px}.two,.cards,.finds{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<nav><b>revertest</b><a href="#grok">With Grok</a><a href="#try">Try it</a><a href="https://github.com/duke-labs4343/revertest">Source on GitHub</a></nav>
+<h1>Your tests pass. What would they miss?</h1>
+<p class="lead">revertest undoes one part of a change at a time and runs the tests again. If they still pass, nothing checks that part. Try it on a real commit:</p>
+<div class="tabs" role="tablist" id="tabs"></div>
+<div class="desk" id="desk" role="tabpanel"></div>
+<p class="note">These are real results from open-source projects, recorded on 25 December 2026. The page replays them, and no tests run in your browser.</p>
+</div></header>
+
+<section class="band blue" id="grok"><div class="in two">
+<div><h2>Grok writes the missing test. Then it has to hold up.</h2>
+<p>A model can write a test that looks right and checks nothing. So revertest does not take its word for it. It runs the test three times, and sends Grok the reason if it turns one down.</p></div>
+<ol><li>With the whole change, the tests have to pass.</li><li>With that one part undone, they have to fail, and not because something could not be imported or built.</li><li>With the part back, they have to pass again, so that a test that fails at random does not get through.</li></ol>
+</div></section>
+
+<section class="band" id="live"><div class="in">
+<h2>Grok on 14 real gaps</h2>
+<p>For nine of them, Grok wrote a test that held up. For four, it explained why there is nothing to test, and was right each time. In the last one there was nothing to test either, but Grok kept trying, and revertest turned down all three tests.</p>
+<p class="note">One run with grok-4.7 on 25 December 2026. It cost $1.28. <a href="https://github.com/duke-labs4343/revertest/blob/main/docs/live-run.md">All the tests, and what went wrong before this run</a></p>
+<div class="scroll" style="margin-top:24px"><table><thead><tr><th>Part</th><th>What it is</th><th>Grok’s result</th><th>Tries turned down</th></tr></thead><tbody id="rows"></tbody></table></div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="in">
+<h2>What it found in 76 commits of 18 projects</h2>
+<p>Recent commits from well-tested projects, such as click, attrs, cobra, fastify and semver. They were picked by a rule, and not by their results.</p>
+<div class="bar" role="img" aria-label="Of 325 parts, 174 were noticed, 111 were not, and 40 were inconclusive"><i class="k1" style="width:53.5%"></i><i class="k2" style="width:34.2%"></i><i class="k3" style="width:12.3%"></i></div>
+<div class="key"><span><b>174</b> parts that a test notices</span><span><b>111</b> that no test notices</span><span><b>40</b> that say nothing, because the code no longer builds or loads</span></div>
+<div class="finds">
+<div><h3>A fix in two places, tested in one</h3><p><a href="https://github.com/hynek/structlog/commit/ba04ac2">structlog</a> made async log calls report the right thread. The test covers one method. Without the same fix in the other, that one reports the wrong thread again, and every test passes.</p></div>
+<div><h3>A gap with a bug next to it</h3><p>In Rust’s <a href="https://github.com/rust-lang/log/commit/0d71d3c">log</a>, the new ordering of keys had no test. The ordering was still wrong there. The maintainers saw it in review and fixed it the same day.</p></div>
+<div><h3>Many gaps are fine</h3><p>A neater way to write the same thing needs no test. That is why a gap is a question for the reviewer, and not an error. The <a href="https://github.com/duke-labs4343/revertest/blob/main/docs/field-notes.md">field notes</a> say which were which.</p></div>
+</div></div></section>
+
+<section class="band" id="try"><div class="in">
+<h2>Try it</h2>
+<div class="cards">
+<div><h3>In Grok Build</h3><p>As a plugin. Grok finds the gaps, writes the tests, and has to prove them.</p><pre class="code">grok plugin install \
+  duke-labs4343/revertest --trust
+
+# then, on a branch
+/revertest</pre></div>
+<div><h3>On the command line</h3><p>Python 3.10 or later, and git. No API key is needed to find gaps.</p><pre class="code">pip install \
+  git+https://github.com/duke-labs4343/revertest
+
+revertest demo
+revertest check main</pre></div>
+<div><h3>On pull requests</h3><p>As a GitHub Action. It needs no secrets, so it works for forks.</p><pre class="code">- uses: duke-labs4343/revertest@v0.2.0
+  with:
+    test: python -m pytest -q -x</pre></div>
+</div></div></section>
+
+<footer class="band"><div class="in"><p>revertest is a new project, first written in December 2026 with a lot of help from AI (Claude Code). MIT license. It is not affiliated with xAI or with the projects named here.</p></div></footer>
+
+<script src="data.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const says = {
+  noticed: "The tests fail. Something checks this part.",
+  unnoticed: "The tests still pass. Nothing checks this part.",
+  "not loaded": "The tests pass. They never load this file.",
+  inconclusive: "The code no longer builds or loads, so this says nothing.",
+};
+let timer;
+
+function open(index) {
+  clearInterval(timer);
+  const {name, url, about, summary, parts} = DATA.commits[index];
+  [...$("#tabs").children].forEach((tab, i) => tab.setAttribute("aria-selected", i === index));
+  const all = el("button", {textContent: "Undo each part in turn"});
+  const text = el("p", {}, about + " ", el("a", {href: url, textContent: "See the commit"}));
+  const rows = parts.map(part => {
+    const lines = part.diff.split("\n").map(line => el("span", {className: {"+": "a", "-": "d"}[line[0]] ?? "", textContent: line || " "}));
+    const code = el("div", {className: "diff"}, el("h3", {textContent: `${part.path}:${part.lines}`}), el("pre", {}, ...lines));
+    const button = el("button"), result = el("p", {ariaLive: "polite"});
+    const side = el("div", {className: "side"}, button, result);
+    const row = el("div", {className: "part"}, code, side);
+    if (part.test) row.append(el("details", {className: "test"},
+      el("summary", {textContent: "The test that Grok wrote for this part"}),
+      el("p", {}, "With it, the tests fail when the part is undone. ", el("code", {textContent: part.test.path})),
+      el("pre", {textContent: part.test.code})));
+    row.show = undone => {
+      row.undone = undone;
+      code.classList.toggle("gone", undone);
+      side.classList.toggle("miss", undone && part.verdict === "unnoticed");
+      button.textContent = undone ? "Put it back" : "Undo this part";
+      result.textContent = undone ? says[part.verdict] : "";
+    };
+    button.onclick = () => row.show(!row.undone);
+    row.show(false);
+    return row;
+  });
+  all.onclick = () => {
+    clearInterval(timer);
+    let next = 0;
+    rows.forEach(row => row.show(false));
+    const step = () => { rows[next++].show(true); if (next === rows.length) { clearInterval(timer); text.replaceChildren(summary); } };
+    step();
+    if (rows.length > 1) timer = setInterval(step, 500);
+  };
+  $("#desk").replaceChildren(el("div", {className: "top"}, text, all), ...rows);
+  rows[parts.findIndex(part => part.verdict === "unnoticed")].show(true);
+}
+
+DATA.commits.forEach(({name}, i) => {
+  const tab = el("button", {textContent: name, onclick: () => open(i)});
+  tab.setAttribute("role", "tab");
+  $("#tabs").append(tab);
+});
+open(0);
+
+const row = r => el("tr", {},
+  el("td", {}, el("a", {href: `${r.repo}/commit/${r.commit}`, textContent: r.repo.split("/").pop()}), " ", el("code", {textContent: r.part})),
+  el("td", {textContent: r.why}),
+  el("td", {className: r.status === "proven" ? "ok" : "", textContent: r.status === "proven" ? "Test proven" : r.status === "not testable" ? "Nothing to test" : "No test held up"}),
+  el("td", {textContent: r.rejected}));
+$("#rows").append(...DATA.live.rows.map(row));
+}
+</script>
+</body>
+</html>
