@@ -94,8 +94,11 @@ All of this happens in temporary git worktrees. Your checkout is not touched.
 | Language | How well revertest knows it |
 | --- | --- |
 | Python | Parses it, so everything above works |
-| Go, JavaScript, TypeScript | Finds functions and names by their layout, as gofmt and prettier write them |
-| Rust, Java, C and others | Undoes lines, and keeps brackets in pairs |
+| Go, JavaScript, TypeScript, Rust | Finds functions and names by their layout, as gofmt, prettier and rustfmt write them |
+| Java, C and others | Undoes lines, and keeps brackets in pairs |
+
+A new Rust function returns an empty value of its type, or panics if that is not easy to say. Tests
+that live in the same file as the code are left out.
 
 ## Have Grok write the missing test
 

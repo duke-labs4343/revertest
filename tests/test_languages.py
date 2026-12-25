@@ -158,6 +158,75 @@ def test_a_javascript_change_that_only_parses_as_a_whole(repo):
     }
 
 
+RUST_AFTER = """\
+use std::fmt;
+
+pub struct Pair<'a> {
+    left: &'a str,
+}
+
+impl<'a> Pair<'a> {
+    /// Doubles.
+    #[inline]
+    pub fn size(&self) -> usize {
+        self.left.len() * 2
+    }
+
+    pub fn check<F>(&self, test: F) -> Result<Vec<u8>, String>
+    where
+        F: Fn(&str) -> bool,
+    {
+        if test(self.left) { Ok(vec![1]) } else { Err("no".to_string()) }
+    }
+
+    pub const fn limit() -> u8 { 7 }
+}
+
+impl fmt::Display for Pair<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.left)
+    }
+}
+
+pub fn pair<'a>(left: &'a str) -> Pair<'a> {
+    Pair { left }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all() {
+        let pair = pair("ab");
+        assert_eq!(pair.size(), 4);
+        assert!(pair.check(|text| text == "ab").is_ok());
+        Pair::limit();
+        let _ = pair.to_string();
+    }
+}
+"""
+
+
+@needs["cargo"]
+def test_new_rust_functions(repo):
+    """The code warns about nothing, or it would not compile."""
+    before = {
+        "Cargo.toml": '[package]\nname = "m"\nversion = "0.1.0"\nedition = "2021"\n',
+        ".gitignore": "target\nCargo.lock\n",
+        "src/lib.rs": "#![deny(warnings)]\nmod pair;\npub use pair::*;\n",
+        "src/pair.rs": "",
+    }
+    after = {"src/pair.rs": RUST_AFTER}
+    assert verdicts(repo, before, after, "cargo test --offline --lib") == {
+        "empty the new function size()": "noticed",
+        "empty the new function check()": "noticed",
+        "empty the new function limit()": "unnoticed",
+        "empty the new function fmt()": "unnoticed",
+        "empty the new function pair()": "noticed",
+    }
+
+
 @needs["cargo"]
 def test_rust(repo):
     keep = "\npub fn keep() {}\n"
@@ -175,5 +244,5 @@ def test_rust(repo):
     }
     assert verdicts(repo, files, {"src/lib.rs": after}, "cargo test --offline") == {
         "put the old code back": "unnoticed",
-        "remove 4 lines": "inconclusive",
+        "empty the new function limit()": "unnoticed",
     }

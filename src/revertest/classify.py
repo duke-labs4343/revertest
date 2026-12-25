@@ -31,7 +31,7 @@ SOURCE_EXTENSIONS: dict[str, tuple[str, ...]] = {
 
 TEST_FOLDERS = {"test", "tests", "__tests__", "spec", "specs", "e2e"}
 TEST_NAMES = (
-    "test_*.*", "*_test.*", "*.test.*", "*.spec.*", "*_spec.*",
+    "test.*", "tests.*", "test_*.*", "*_test.*", "*.test.*", "*.spec.*", "*_spec.*",
     "*Test.java", "*Tests.java", "*Test.kt", "*Tests.cs", "*Test.php",
 )  # fmt: skip
 

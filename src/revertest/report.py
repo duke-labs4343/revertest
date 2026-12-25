@@ -52,11 +52,15 @@ class Report:
         """Reasons to doubt the gaps, which come from the setup rather than from the tests."""
         warnings = []
         if self.results and all(result.verdict == NOT_LOADED for result in self.results):
-            warnings.append(
-                "The tests never loaded any changed file. They may be importing an installed copy "
-                "instead of the checkout. Try putting PYTHONPATH=. or PYTHONPATH=src in front of "
-                "the test command."
-            )
+            text = "The tests never loaded any changed file. "
+            if any(result.probe.path.endswith(".py") for result in self.results):
+                text += (
+                    "They may be importing an installed copy instead of the checkout. Try putting "
+                    "PYTHONPATH=. or PYTHONPATH=src in front of the test command."
+                )
+            else:
+                text += "The test command may leave out the package or feature that they belong to."
+            warnings.append(text)
         if self.gaps and self.skipped_tests:
             warnings.append(
                 f"Tests skipped here: {self.skipped_tests}. A gap may only mean that the test for "

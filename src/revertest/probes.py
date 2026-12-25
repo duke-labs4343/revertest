@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 
-from revertest import brace_source, classify, python_source
+from revertest import brace_source, classify, python_source, rust_source
 from revertest.diff import Hunk, parse_hunks, revert, revert_all, split_lines
 from revertest.git import ChangedFile, changed_files, file_diff, git
 from revertest.tangled import companions, join_until
@@ -87,7 +88,9 @@ def plan_file(plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]) 
         if python_source.parse(content) is not None:
             hunks = join_until(_is_parseable, content, hunks)
     elif classify.uses_braces(file.path):
-        hunks = join_until(_is_balanced, content, hunks)
+        hunks = join_until(partial(_is_balanced, lang), content, hunks)
+    if lang == brace_source.RUST:
+        hunks = _without_rust_tests(plan, file, content, hunks)
     seen = set()
     for hunk in hunks:
         if is_python:
@@ -98,7 +101,7 @@ def plan_file(plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]) 
             probes, reason = [], "comments, layout or types"
         elif lang:
             probes, reason = _probe_braces(file, content, hunk, hunks, lang)
-        elif classify.uses_braces(file.path) and not _is_balanced(content, hunk):
+        elif classify.uses_braces(file.path) and not _is_balanced(lang, content, hunk):
             probes, reason = [], "cannot be undone on its own (brackets do not match)"
         else:
             probes, reason = [_revert_probe(file, content, hunk)], None
@@ -107,6 +110,19 @@ def plan_file(plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]) 
         seen |= {probe.content for probe in probes}
         if reason:
             plan.skipped.append(Skipped(f"{file.path}:{hunk.label}", reason))
+
+
+def _without_rust_tests(
+    plan: Plan, file: ChangedFile, content: bytes, hunks: list[Hunk]
+) -> list[Hunk]:
+    kept = []
+    for hunk in hunks:
+        code = rust_source.without_tests(content, hunk)
+        if code:
+            kept.append(code)
+        else:
+            plan.skipped.append(Skipped(f"{file.path}:{hunk.label}", "test code"))
+    return kept
 
 
 def _probe_python(
@@ -156,7 +172,7 @@ def _probe_python(
 def _probe_braces(
     file: ChangedFile, content: bytes, hunk: Hunk, hunks: list[Hunk], lang: str
 ) -> tuple[list[Probe], str | None]:
-    """The same for Go, JavaScript and TypeScript."""
+    """The same for Go, JavaScript, TypeScript and Rust."""
     others = [other for other in hunks if other is not hunk]
     old_block = b"".join(hunk.old_lines)
     before = {f.name for f in brace_source.functions(old_block, lang)}
@@ -173,17 +189,23 @@ def _probe_braces(
     def is_comment(*lines: bytes) -> bool:
         return classify.only_comments(file.path, list(lines))
 
-    rest, complete = _without_new_functions(content, hunk, added, is_comment)
+    def goes_along(line: bytes) -> bool:  # with a new function
+        is_attribute = lang == brace_source.RUST and line.lstrip().startswith(b"#[")
+        return is_attribute or is_comment(line)
+
+    rest, complete = _without_new_functions(content, hunk, added, goes_along)
     reason = None if complete else PARTLY_PROBED
     if is_comment(*rest.old_lines, *rest.new_lines):
+        return probes, reason
+    if added and is_comment(*rest.old_lines) and all(map(goes_along, rest.new_lines)):
         return probes, reason
     if added and is_comment(*rest.old_lines):
         return probes, PARTLY_PROBED
     if is_comment(*rest.new_lines) and brace_source.only_functions(old_block, lang):
         return probes, ONLY_REMOVES
-    if not _is_balanced(content, rest):  # the end of an old function can close a new one
+    if not _is_balanced(lang, content, rest):  # the end of an old function can close a new one
         rest, reason = hunk, None
-    if not _is_balanced(content, rest):
+    if not _is_balanced(lang, content, rest):
         return probes, "cannot be undone on its own (brackets do not match)"
     friends = companions(content, rest, others, brace_source.reader(lang))
     return [*probes, _revert_probe(file, content, rest, friends)], reason
@@ -226,8 +248,9 @@ def _is_parseable(content: bytes, hunk: Hunk) -> bool:
     return python_source.parse(revert(content, hunk)) is not None
 
 
-def _is_balanced(content: bytes, hunk: Hunk) -> bool:
-    return brace_source.balance(hunk.old_lines) == brace_source.balance(hunk.new_lines)
+def _is_balanced(lang: str | None, content: bytes, hunk: Hunk) -> bool:
+    old, new = (brace_source.balance(lines, lang) for lines in (hunk.old_lines, hunk.new_lines))
+    return old == new
 
 
 def _only_removes_leftovers(content: bytes, reverted: bytes, hunk: Hunk) -> bool:

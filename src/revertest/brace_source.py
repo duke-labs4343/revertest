@@ -1,6 +1,6 @@
-"""What revertest can work out about Go, JavaScript and TypeScript files.
+"""What revertest can work out about Go, JavaScript, TypeScript and Rust files.
 
-This is not a parser. It goes by the layout that gofmt, prettier and most editors produce: the
+This is not a parser. It goes by the layout that gofmt, prettier, rustfmt and others produce: the
 line that ends a function's signature opens its body, and the closing brace is indented like the
 line the function starts on. A function with another layout is not found, and is then treated like
 any other code.
@@ -14,14 +14,17 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 from pathlib import PurePosixPath
 
+from revertest import rust_source
 from revertest.diff import Hunk, split_lines
 from revertest.tangled import Names
 
 GO = "go"
 JAVASCRIPT = "js"
 TYPESCRIPT = "ts"
+RUST = "rust"
 LANGUAGES = {
     ".go": GO,
+    ".rs": RUST,
     **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), JAVASCRIPT),
     **dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), TYPESCRIPT),
 }
@@ -108,34 +111,45 @@ def _function_at(lines: list[str], start: int, lang: str) -> Function | None:
     if match is None:
         return None
     bare = match.re is JS_BARE_ARROW
-    close = (start, match.end()) if bare else _closing_paren(lines, start, match.end())
+    close = (start, match.end()) if bare else _closing_paren(lines, start, match.end(), lang)
     if close is None:
         return None
     end, column = close
     line = lines[end]
-    split = _split_go(line[column:]) if lang == GO else _split_js(line[column:])
-    if split is None:
-        return None
-    head, body = split
+    opened, before = end, line[:column]
+    if lang == RUST:
+        place = rust_source.find_body(lines, end, column)
+        if place is None:
+            return None
+        opened, brace, stub = place
+        before, head, body = "", lines[opened][:brace], lines[opened][brace + 1 :]
+    else:
+        split = _split_go(line[column:]) if lang == GO else _split_js(line[column:])
+        if split is None:
+            return None
+        head, body = split
+        stub = STUBS[lang]
     if body.strip():
         if body.strip().startswith("}") or not body.rstrip().rstrip(",;)").endswith("}"):
             return None
-        last = end
+        last = opened
     else:
-        last = _closing_brace(lines, start, end)
-        if last is None or all(_is_comment(text) for text in lines[end + 1 : last]):
+        last = _closing_brace(lines, start, opened)
+        if last is None or all(_is_comment(text) for text in lines[opened + 1 : last]):
             return None
     groups = match.groupdict()
     name = f"{groups['owner']}.{groups['name']}" if groups.get("owner") else groups["name"]
     first_column = match.start("name")
     signature = "".join([*lines[start:end], line[:column]])[first_column:]
-    stub = f"{line[:column]}{head}{{{STUBS[lang]}{body}"
-    return Function(name, start + 1, last + 1, signature, end + 1, stub)
+    stub_line = f"{before}{head}{{{stub}{body}"
+    return Function(name, start + 1, last + 1, signature, opened + 1, stub_line)
 
 
 def _match_start(line: str, lang: str) -> re.Match | None:
     if lang == GO:
         return GO_FUNCTION.match(line)
+    if lang == RUST:
+        return rust_source.FUNCTION.match(line)
     for pattern in (JS_BARE_ARROW, *JS_FUNCTIONS):
         match = pattern.match(line)
         if match and match["name"] not in NOT_A_METHOD:
@@ -143,11 +157,11 @@ def _match_start(line: str, lang: str) -> re.Match | None:
     return None
 
 
-def _closing_paren(lines: list[str], start: int, column: int) -> tuple[int, int] | None:
+def _closing_paren(lines: list[str], start: int, column: int, lang: str) -> tuple[int, int] | None:
     """Where the parenthesis that opens at `column` is closed: line index, and column after it."""
     depth = 0
     for index in range(start, min(start + 40, len(lines))):
-        text = _without_strings(lines[index])
+        text = _without_strings(lines[index], lang)
         for position in range(column, len(text)):
             depth += {"(": 1, ")": -1}.get(text[position], 0)
             if depth == 0:
@@ -211,11 +225,12 @@ def _is_comment(text: str) -> bool:
     return not text.strip() or COMMENT_LINE.match(text) is not None
 
 
-def _without_strings(line: str) -> str:
+def _without_strings(line: str, lang: str | None) -> str:
     """The line with quoted text blanked out, at the same columns, and without a comment."""
     if COMMENT_LINE.match(line):
         return ""
-    line = STRINGS.sub(lambda match: " " * len(match[0]), line)
+    strings = rust_source.STRINGS if lang == RUST else STRINGS
+    line = strings.sub(lambda match: " " * len(match[0]), line)
     return line.split("//", 1)[0]
 
 
@@ -245,12 +260,17 @@ TYPE_STATEMENT = re.compile(
 
 def same_code(content: bytes, hunk: Hunk, path: str) -> bool:
     """True if a change only moves code around on its lines, or only touches comments."""
-    if any(line.lstrip().startswith(b"#") for line in (*hunk.old_lines, *hunk.new_lines)):
-        return False  # a line break ends a C preprocessor directive
-    above = b"".join(split_lines(content)[: hunk.new_index])
-    if above.count(b"`") % 2 or above.count(b'"""') % 2:
-        return False  # spaces matter inside a string
     lang = language(path)
+    lines = (*hunk.old_lines, *hunk.new_lines)
+    if lang is None and any(line.lstrip().startswith(b"#") for line in lines):
+        return False  # a line break ends a C preprocessor directive
+    # Spaces matter inside a string.
+    above = b"".join(split_lines(content)[: hunk.new_index])
+    if lang == RUST:
+        if '"' in rust_source.TOKEN.findall(_decode(above)):
+            return False
+    elif above.count(b"`") % 2 or above.count(b'"""') % 2:
+        return False
     return _tokens(hunk.old_lines, lang) == _tokens(hunk.new_lines, lang)
 
 
@@ -259,7 +279,7 @@ def _tokens(lines: tuple[bytes, ...], lang: str | None) -> list[str]:
     if lang == TYPESCRIPT:
         text = TYPE_STATEMENT.sub("", text)
     tokens: list[str] = []
-    for token in TOKEN.findall(text):
+    for token in (rust_source.TOKEN if lang == RUST else TOKEN).findall(text):
         if token.startswith(("//", "/*")):
             continue
         if token == "\n" and not (tokens and tokens[-1] in STOPS_AT_LINE_END):
@@ -275,9 +295,9 @@ def _tokens(lines: tuple[bytes, ...], lang: str | None) -> list[str]:
 # --- Brackets ---
 
 
-def balance(lines: tuple[bytes, ...]) -> tuple[int, int, int]:
+def balance(lines: tuple[bytes, ...], lang: str | None = None) -> tuple[int, int, int]:
     """How many brackets of each kind these lines leave open."""
-    text = "".join(_without_strings(_decode(line)) for line in lines)
+    text = "".join(_without_strings(_decode(line), lang) for line in lines)
     return tuple(text.count(a) - text.count(b) for a, b in ("()", "[]", "{}"))  # type: ignore
 
 
@@ -354,7 +374,16 @@ def _regions(source: bytes, lang: str, count: int) -> Iterator[tuple[str, int, i
 
 @lru_cache(maxsize=16384)
 def _read_line(line: str, lang: str, inside: bool) -> _Line:
-    return _read_go(line, inside) if lang == GO else _read_js(line)
+    if lang == GO:
+        return _read_go(line, inside)
+    return _read_rust(line) if lang == RUST else _read_js(line)
+
+
+def _read_rust(line: str) -> _Line:
+    text = _without_strings(line, RUST)
+    declared = rust_source.declared(text)
+    mentions, _ = _mentions(text, declared, set())
+    return _Line(declared, set(), mentions, [])
 
 
 def _read_go(line: str, inside: bool) -> _Line:
@@ -362,7 +391,7 @@ def _read_go(line: str, inside: bool) -> _Line:
     if imported:
         name = {imported["alias"] or _package_name(imported["path"])} - {"_", "."}
         return _Line(name, name, [], [])
-    text = _without_strings(GO_RAW_STRING.sub('""', line))
+    text = _without_strings(GO_RAW_STRING.sub('""', line), GO)
     declared = set()
     for pattern in (GO_SHORT, GO_DECLARATION):
         for match in pattern.finditer(text):
@@ -378,7 +407,7 @@ def _read_go(line: str, inside: bool) -> _Line:
 
 
 def _read_js(line: str) -> _Line:
-    text = _without_strings(line)
+    text = _without_strings(line, JAVASCRIPT)
     declared = set(JS_DECLARATION.findall(text)) | set(JS_IMPORT.findall(text))
     for inner in JS_UNPACKED.findall(text):
         parts = (re.split(r"\s+as\s+|:", part)[-1] for part in inner.split(","))
