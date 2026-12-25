@@ -24,6 +24,30 @@ UNNOTICED: the tests still pass with this undone
 A coverage report shows most of `shipping()` as covered, because a test calls it. That test never
 looks at the result.
 
+## On real code
+
+A recent change in structlog makes async log calls remember [which thread they came
+from](https://github.com/hynek/structlog/commit/ba04ac2), and clears that again after each call:
+
+```console
+$ revertest check ba04ac2~1 --head ba04ac2 --test "PYTHONPATH=src python -m pytest -q -x tests"
+
+UNNOTICED: the tests still pass with this undone
+
+  src/structlog/_native.py:78  remove 1 line
+    +        _ASYNC_CALLING_THREAD.reset(thread_token)
+
+  src/structlog/_native.py:199  remove 1 line
+    +                _ASYNC_CALLING_THREAD.reset(thread_token)
+...
+12 of 18 probed changes are noticed by the tests (5 unnoticed, 1 inconclusive).
+```
+
+The change is right, but nothing would catch it if one of these lines got lost later. Without them,
+the next log call from a worker thread says that it came from `MainThread`. Running both versions
+by hand confirmed that. [The field notes](docs/field-notes.md) have more of these, from PROJECTS
+projects, and what revertest got wrong along the way.
+
 ## Try it
 
 You need Python 3.10 or later, and git. There is nothing else to install, and no API key is needed.
@@ -50,8 +74,9 @@ each one:
 | Part of the change | How it is undone |
 | --- | --- |
 | Edited or removed lines | The old lines are put back |
-| A new Python function | Its body is emptied, because removing it would only break imports |
-| A new name and the lines that use it | Both are undone together, because one alone would only cause a `NameError` |
+| A new function | It returns at once, because removing it would only break whatever imports it |
+| A new name and the lines that use it | Both are undone together, because one alone would only cause an error about the name |
+| Parts that only run or compile together | They are undone together too |
 | Comments, docstrings, type hints | Skipped. No test should notice them |
 
 Then it runs your test command once for each part, and reports one of four verdicts:
@@ -63,8 +88,11 @@ Then it runs your test command once for each part, and reports one of four verdi
 
 All of this happens in temporary git worktrees. Your checkout is not touched.
 
-The checks work on any language that git can diff. Python gets the smarter handling in the table,
-because revertest can parse it.
+| Language | How well revertest knows it |
+| --- | --- |
+| Python | Parses it, so everything above works |
+| Go, JavaScript, TypeScript | Finds functions and names by their layout, as gofmt and prettier write them |
+| Rust, Java, C and others | Undoes lines, and keeps brackets in pairs |
 
 ## Have Grok write the missing test
 
@@ -105,7 +133,11 @@ with [structured outputs](https://docs.grok.com/developers/model-capabilities/te
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- run: revertest check "origin/${{ github.base_ref }}" --markdown report.md
+- run: pip install git+https://github.com/duke-labs4343/revertest
+# Install your project and its test tools here, as in your other jobs.
+- run: revertest check "origin/$BASE" --markdown report.md
+  env:
+    BASE: ${{ github.base_ref }}
 - run: cat report.md >> "$GITHUB_STEP_SUMMARY"
 ```
 
@@ -122,15 +154,13 @@ Other options worth knowing: `--uncommitted` checks work in progress, `--link no
   or that the change is right.
 - If two files changed together, undoing one can break the other. That counts as noticed, although
   no test may check the behaviour itself.
-- revertest can tell "could not start" from "failed" for pytest and unittest. With other test
-  runners, a broken import or build counts as noticed.
+- revertest can tell "could not start" from "failed" for pytest, unittest, `go test` and
+  `cargo test`. With other test runners, a broken import or build counts as noticed.
+- Code for another platform or language version looks untested if the tests here never reach it.
 - Skipped tests look like missing tests. revertest warns when the test run skipped some.
 - New constants and class attributes next to new functions are listed as not probed.
 - It takes one test run for each part of the change. Slow suites need a narrower `--test`.
 - It is written for Linux and macOS. Windows is untested.
-
-[docs/field-notes.md](docs/field-notes.md) shows what it found in 15 recent commits of click,
-boltons and humanize, including what it got wrong at first.
 
 ## Related work
 

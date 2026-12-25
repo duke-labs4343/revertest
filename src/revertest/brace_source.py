@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
 
-from revertest.diff import split_lines
+from revertest.diff import Hunk, split_lines
 from revertest.tangled import Names
 
 GO = "go"
@@ -218,6 +218,47 @@ def only_functions(block: bytes, lang: str) -> bool:
     return bool(inside) and all(
         number in inside or _is_comment(line) for number, line in enumerate(lines, 1)
     )
+
+
+# --- Layout ---
+
+TOKEN = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|[\w$]+|\n|\S""",
+    re.DOTALL,
+)
+# JavaScript ends a statement at a line break after these.
+STOPS_AT_LINE_END = {"return", "throw", "break", "continue", "yield", "async"}
+TYPE_STATEMENT = re.compile(
+    r"""^\s*(?:import|export)\s+type\b[^;'"]*(?:['"][^'"\n]*['"])?;?$"""
+    r"""|^\s*(?:export\s+)?type\s+\w+[^;{]*;$""",
+    re.MULTILINE,
+)
+
+
+def same_code(hunk: Hunk, path: str) -> bool:
+    """True if a change only moves code around on its lines, or only touches comments."""
+    if any(line.lstrip().startswith(b"#") for line in (*hunk.old_lines, *hunk.new_lines)):
+        return False  # a line break ends a C preprocessor directive
+    lang = language(path)
+    return _tokens(hunk.old_lines, lang) == _tokens(hunk.new_lines, lang)
+
+
+def _tokens(lines: tuple[bytes, ...], lang: str | None) -> list[str]:
+    text = _decode(b"".join(lines))
+    if lang == TYPESCRIPT:
+        text = TYPE_STATEMENT.sub("", text)
+    tokens: list[str] = []
+    for token in TOKEN.findall(text):
+        if token.startswith(("//", "/*")):
+            continue
+        if token == "\n" and not (tokens and tokens[-1] in STOPS_AT_LINE_END):
+            continue
+        if lang and token in ")]}" and tokens and tokens[-1] == ",":
+            tokens.pop()
+        if token[0] == token[-1] == "'" and lang in (JAVASCRIPT, TYPESCRIPT) and '"' not in token:
+            token = f'"{token[1:-1]}"'
+        tokens.append(token)
+    return tokens
 
 
 # --- Brackets ---

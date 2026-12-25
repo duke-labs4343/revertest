@@ -74,4 +74,6 @@ def skip_reason(path: str, include: list[str], exclude: list[str]) -> str | None
         return "test file"
     if not is_source(path):
         return "not source code"
+    if path.endswith((".d.ts", ".d.mts", ".d.cts")):
+        return "type declarations"
     return None

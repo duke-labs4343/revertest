@@ -181,3 +181,33 @@ def test_removed_functions_are_skipped(repo):
     plan = plan_for(repo, "m.js", before, "f();\n")
     assert plan.probes == []
     assert "only removes definitions" in plan.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "same"),
+    [
+        ("f(\n  a,\n  b,\n);\n", "f(a, b);\n", True),
+        ("f('a'); // old\n", 'f("a");\n', True),
+        ("import type { A } from 'a';\nf();\n", "f();\n", True),
+        ("import type {\n  A,\n} from 'a';\ntype B<T> =\n  | T[];\nf();\n", "f();\n", True),
+        ("import { type } from 'a';\nf();\n", "f();\n", False),
+        ("f('a b');\n", "f('a  b');\n", False),
+        ("f(a, b);\n", "f(b, a);\n", False),
+        ("return a;\n", "return\na;\n", False),
+        ("f(`a\n b`);\n", "f(`a b`);\n", False),
+        ("f('\"');\n", "f('\\'');\n", False),
+    ],
+)
+def test_layout(repo, before, after, same):
+    plan = plan_for(repo, "m.ts", before, after)
+    assert bool(plan.probes) is not same
+
+
+def test_line_breaks_matter_next_to_a_preprocessor(repo):
+    plan = plan_for(repo, "m.c", "#define A 1\nint b;\n", "#define A 1 int b;\n")
+    assert len(plan.probes) == 1
+
+
+def test_type_declarations_are_skipped(repo):
+    plan = plan_for(repo, "m.d.ts", "declare const a: string;\n", "declare const a: number;\n")
+    assert (plan.probes, plan.skipped[0].reason) == ([], "type declarations")
