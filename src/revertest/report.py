@@ -12,6 +12,7 @@ from revertest.prove import Proof
 from revertest.runner import INCONCLUSIVE, NOT_LOADED, NOTICED, UNNOTICED, ProbeResult
 
 DIFF_LINES = 14
+DIFF_WIDTH = 200
 EXPLANATIONS = {
     UNNOTICED: "the tests still pass with this undone",
     NOT_LOADED: "the tests pass even when this file is broken, so they never load it",
@@ -39,6 +40,8 @@ class Report:
 
     @property
     def summary(self) -> str:
+        if not self.results:
+            return "There is nothing in this change to probe."
         counts = Counter(result.verdict for result in self.results)
         text = f"{counts[NOTICED]} of {len(self.results)} probed changes are noticed by the tests"
         others = [f"{counts[v]} {v}" for v in (UNNOTICED, NOT_LOADED, INCONCLUSIVE) if counts[v]]
@@ -139,7 +142,10 @@ def as_markdown(report: Report) -> str:
 
 
 def shorten(diff: str) -> list[str]:
-    lines = diff.splitlines()
+    lines = [
+        line if len(line) <= DIFF_WIDTH else f"{line[:DIFF_WIDTH]} ..."
+        for line in diff.splitlines()
+    ]
     if len(lines) <= DIFF_LINES:
         return lines
     return [*lines[: DIFF_LINES - 1], f"... {len(lines) - DIFF_LINES + 1} more lines"]

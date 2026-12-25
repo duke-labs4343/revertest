@@ -66,11 +66,11 @@ def companions(
     """
     found: list[Hunk] = []
     new = names(content)
-    before = names(revert_all(content, [hunk, *others]))
+    known = new.bound | names(revert_all(content, [hunk, *others])).bound
     while True:
         old = names(revert_all(content, [hunk, *found]))
         # A variable can lose its definition and then hit something else with the same name.
-        lost = {name for name in old.used if name in new.bound | before.bound} - old.bound
+        lost = (old.used.keys() & known) - old.bound
         broken = lost | (old.undefined - new.undefined)
         lines = {_in_new_file(line, [hunk, *found]) for name in broken for line in old.used[name]}
         unused = old.unused - new.unused

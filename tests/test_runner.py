@@ -189,4 +189,23 @@ def test_rust_that_does_not_compile_proves_nothing():
 
 def could_not_run(command, output, exit_code=1):
     workspace = Workspace(Path(), Settings(command))
-    return workspace.could_not_run(RunResult(exit_code, 0.1, output))
+    return workspace.could_not_run(RunResult(exit_code, 0.1, output), "src/m.js")
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "/tmp/x/src/m.js:3\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe",
+        "file:///tmp/x/src/m.js:3\n  a b\n    ^\n\nSyntaxError: Unexpected identifier 'b'\n",
+        'Build failed with 1 error:\nsrc/m.js:88:11: ERROR: Expected identifier but found ";"\n',
+        "    SyntaxError: /tmp/x/src/m.js: Unexpected token (3:4)\n",
+    ],
+)
+def test_javascript_that_does_not_parse_proves_nothing(output):
+    assert could_not_run("npm test", output)
+    assert not could_not_run("npm test", output.replace("src/m.js", "src/other.js"))
+
+
+def test_a_syntax_error_that_the_code_throws_itself_counts():
+    output = "SyntaxError: bad input\n    at parse (/tmp/x/src/m.js:7:11)\n    at m.test.js:3:1\n"
+    assert not could_not_run("npm test", output)

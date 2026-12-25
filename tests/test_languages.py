@@ -147,6 +147,18 @@ def test_a_missing_javascript_export_proves_nothing(repo):
     assert verdicts(repo, before, after, "node m.test.mjs") == {"remove 1 line": "inconclusive"}
 
 
+@needs["node"]
+def test_javascript_that_does_not_parse_proves_nothing(repo):
+    """The brackets match, but the first line alone only makes sense in the new version."""
+    before = {"m.js": "const a = 1\n  ? 2\n  : 3;\nconst b = 0;\nexports.a = a;\n"}
+    after = {
+        "m.js": "const a = [1,\n  2][1];\nconst b = 0;\nexports.a = a;\n",
+        "m.test.js": 'require("node:test")("a", () => require("./m.js").a);\n',
+    }
+    results = verdicts(repo, before, after, "node --test")
+    assert "noticed" not in results.values(), results
+
+
 @needs["cargo"]
 def test_rust(repo):
     keep = "\npub fn keep() {}\n"

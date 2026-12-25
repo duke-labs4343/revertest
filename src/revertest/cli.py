@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import os
 import signal
 import sys
 from pathlib import Path
@@ -20,6 +22,10 @@ OK, GAPS_FOUND, FAILED = 0, 1, 2
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # Code and file names can hold characters that the terminal cannot show.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     # Exit through the `finally` blocks when a CI job is cancelled, to remove the worktrees.
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
     try:
@@ -103,6 +109,9 @@ def guess_test_command(root: Path) -> str:
 
 
 def prepare(args: argparse.Namespace) -> tuple[Path, str, str, Settings, Plan]:
+    for path in (args.json, args.markdown):
+        if path:  # better to fail now than after the last test run
+            _make_room(path)
     root = git.repo_root(Path.cwd())
     head = git.snapshot_uncommitted(root) if args.uncommitted else git.resolve(root, args.head)
     base = git.merge_base(root, args.base or git.default_base(root), head)
@@ -117,6 +126,15 @@ def prepare(args: argparse.Namespace) -> tuple[Path, str, str, Settings, Plan]:
     )
     plan = build_plan(root, base, head, args.include, args.exclude)
     return root, base, head, settings, plan
+
+
+def _make_room(path: Path) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise SetupError(f"cannot write to {path}: {error.strerror}") from None
+    if path.is_dir() or not os.access(path if path.exists() else path.parent, os.W_OK):
+        raise SetupError(f"cannot write to {path}")
 
 
 def run_probes(root: Path, base: str, head: str, settings: Settings, plan: Plan) -> Report:
@@ -157,7 +175,7 @@ def write_reports(args: argparse.Namespace, report: Report) -> None:
     if args.json:
         args.json.write_text(json.dumps(report.as_json(), indent=2) + "\n", encoding="utf-8")
     if args.markdown:
-        args.markdown.write_text(as_markdown(report), encoding="utf-8")
+        args.markdown.write_text(as_markdown(report), encoding="utf-8", errors="backslashreplace")
 
 
 def run_check(args: argparse.Namespace) -> int:

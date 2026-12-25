@@ -76,4 +76,6 @@ def skip_reason(path: str, include: list[str], exclude: list[str]) -> str | None
         return "not source code"
     if path.endswith((".d.ts", ".d.mts", ".d.cts")):
         return "type declarations"
+    if path.endswith((".min.js", ".min.mjs", ".min.cjs", ".pb.go", "_pb2.py", "_pb2_grpc.py")):
+        return "generated file"
     return None

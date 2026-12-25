@@ -34,6 +34,15 @@ def test_diff_cannot_break_out_of_the_markdown_fence():
     assert "````diff\n+```\n+# not a heading\n````" in text
 
 
+def test_nothing_to_probe_is_said_in_words():
+    assert as_text(report()) == "There is nothing in this change to probe."
+
+
+def test_long_lines_are_shortened():
+    text = as_text(report(UNNOTICED, diff=f"+{'x' * 5000}\n"))
+    assert max(map(len, text.splitlines())) < 250
+
+
 def test_long_diff_is_shortened():
     text = as_text(report(UNNOTICED, diff="+x\n" * 50))
     assert "... 37 more lines" in text

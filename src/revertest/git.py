@@ -41,7 +41,10 @@ def repo_root(start: Path) -> Path:
 
 
 def resolve(repo: Path, ref: str) -> str:
-    output = git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    try:
+        output = git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    except GitError:
+        raise GitError(f"there is no commit named {ref!r} here") from None
     return output.decode().strip()
 
 
@@ -56,7 +59,16 @@ def default_base(repo: Path) -> str:
 
 
 def merge_base(repo: Path, base: str, head: str) -> str:
-    return git(repo, "merge-base", base, head).decode().strip()
+    base, head = resolve(repo, base), resolve(repo, head)
+    try:
+        return git(repo, "merge-base", base, head).decode().strip()
+    except GitError:
+        hint = "they share no history"
+        if git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true":
+            hint = (
+                "this clone is shallow; fetch the whole history (in GitHub Actions, fetch-depth: 0)"
+            )
+        raise GitError(f"cannot compare {base[:9]} with {head[:9]}: {hint}") from None
 
 
 def snapshot_uncommitted(repo: Path) -> str:
@@ -86,8 +98,8 @@ def file_diff(repo: Path, base: str, head: str, file: ChangedFile) -> bytes:
     paths = [file.path] if file.path == file.old_path else [file.old_path, file.path]
     literal = [f":(top,literal){p}" for p in paths]
     return git(
-        repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
-        base, head, "--", *literal,
+        repo, "diff", "-U0", "--inter-hunk-context=0", "-M", "--no-color", "--no-ext-diff",
+        "--no-textconv", base, head, "--", *literal,
     )  # fmt: skip
 
 

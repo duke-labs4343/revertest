@@ -60,3 +60,16 @@ def test_merge_takes_in_the_lines_between(repo):
 def test_revert_refuses_content_that_does_not_match():
     with pytest.raises(ValueError, match="does not match"):
         revert(b"x\n", Hunk(1, 1, (b"a\n",), (b"b\n",)))
+
+
+def test_the_users_own_diff_settings_do_not_matter(repo):
+    old, new = b"1\n2\n3\n4\n5\n", b"one\n2\n3\n4\nfive\n"
+    for name, value in {
+        "diff.interHunkContext": "9",
+        "diff.context": "5",
+        "diff.noprefix": "true",
+        "color.diff": "always",
+        "diff.external": "false",
+    }.items():
+        repo.git("config", name, value)
+    assert revert_all(new, hunks_between(repo, old, new)) == old

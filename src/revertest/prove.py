@@ -221,7 +221,7 @@ def verify(workspace: Workspace, probe: Probe, candidate: Candidate) -> str | No
             )
         if result.timed_out:
             return "the tests hang when the part is undone; they should fail on an assertion"
-        if workspace.could_not_run(result):
+        if workspace.could_not_run(result, probe.path):
             return (
                 "with the part undone the tests cannot start, which is not an assertion about "
                 f"behaviour:\n{result.output[-FEEDBACK_LIMIT:]}"

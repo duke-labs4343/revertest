@@ -38,6 +38,12 @@ GO_TEST_FAILED = re.compile(r"^\s*--- FAIL|^panic:", re.MULTILINE)
 CARGO_DID_NOT_BUILD = re.compile(r"^error: could not compile ", re.MULTILINE)
 # Node links ES modules before it runs any of them.
 NODE_DID_NOT_LINK = " does not provide an export named "
+# Node, esbuild (which vitest and tsx use) and Babel (Jest), about a file that does not parse.
+JS_DID_NOT_PARSE = (
+    r"{path}:\d+\n(?:.*\n){{0,6}}\W*SyntaxError: "
+    r"|{path}:\d+:\d+: ERROR: "
+    r"|SyntaxError: \S*{path}: "
+)
 SKIPPED = re.compile(r"\b(\d+) skipped\b|\bskipped=(\d+)")  # pytest, jest and others; unittest
 
 
@@ -147,14 +153,19 @@ class Workspace:
     def without(self, probe: Probe):
         return self.replaced(probe.path, None if probe.kind == "delete" else probe.content)
 
-    def could_not_run(self, result: RunResult) -> bool:
-        """True if a failure says that the tests did not run, not that they noticed something."""
+    def could_not_run(self, result: RunResult, path: str) -> bool:
+        """True if a failure says that the tests did not run, not that they noticed something.
+
+        `path` is the file that was changed for this run.
+        """
         uses_pytest = re.search(r"\bpytest\b", self.command) is not None
         if uses_pytest and result.exit_code in PYTEST_DID_NOT_RUN:
             return True
         if GO_DID_NOT_BUILD.search(result.output) and not GO_TEST_FAILED.search(result.output):
             return True
         if CARGO_DID_NOT_BUILD.search(result.output):
+            return True
+        if re.search(JS_DID_NOT_PARSE.format(path=re.escape(path)), result.output):
             return True
         return UNITTEST_DID_NOT_RUN in result.output or NODE_DID_NOT_LINK in result.output
 
@@ -201,7 +212,7 @@ def judge(workspace: Workspace, probe: Probe) -> ProbeResult:
         return ProbeResult(probe, INCONCLUSIVE, "the tests need this file, but may not check it")
     if result.timed_out:
         return ProbeResult(probe, NOTICED, "the tests ran into the timeout")
-    if workspace.could_not_run(result):
+    if workspace.could_not_run(result, probe.path):
         return ProbeResult(probe, INCONCLUSIVE, "the tests could not start without it")
     return ProbeResult(probe, NOTICED)
 

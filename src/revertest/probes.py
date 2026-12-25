@@ -68,7 +68,13 @@ def build_plan(
             plan.skipped.append(Skipped(file.path, reason))
             continue
         content = git(repo, "show", f"{head}:{file.path}")
-        hunks = parse_hunks(file_diff(repo, base, head, file))
+        diff = file_diff(repo, base, head, file)
+        hunks = parse_hunks(diff)
+        if not hunks:
+            is_binary = b"\nBinary files " in diff
+            reason = "binary file" if is_binary else "same content, new name or permissions"
+            plan.skipped.append(Skipped(file.path, reason))
+            continue
         plan_file(plan, file, content, hunks)
     return plan
 

@@ -21,7 +21,10 @@ class Function:
     node: FunctionNode = field(repr=False, compare=False)
 
 
+# The caches matter: a file with many hunks is looked at from several sides for each hunk.
+@lru_cache(maxsize=16)
 def parse(source: bytes) -> ast.Module | None:
+    """The syntax tree. It is shared between callers, so nobody may change it."""
     try:
         return ast.parse(source)
     except (SyntaxError, ValueError):
@@ -30,38 +33,34 @@ def parse(source: bytes) -> ast.Module | None:
 
 def same_behaviour(before: bytes, after: bytes) -> bool:
     """True if two versions differ only in comments, layout, docstrings or type hints."""
-    old = _behaviour(before)
-    return old is not None and old == _behaviour(after)
+    old, new = parse(before), parse(after)
+    return old is not None and new is not None and _is_same(old, new)
 
 
-# The caches matter: a file with many hunks is compared with itself once for each hunk.
-@lru_cache(maxsize=4)
-def _behaviour(source: bytes) -> str | None:
-    tree = parse(source)
-    return None if tree is None else ast.dump(_Normalise().visit(tree))
+def _is_same(a: object, b: object) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, ast.AST):
+        return all(
+            _is_same(getattr(a, name, None), getattr(b, name, None))
+            for name in a._fields
+            if not (name == "returns" or (name == "annotation" and isinstance(a, ast.arg)))
+        )
+    if isinstance(a, list):
+        a, b = ([item for item in items if not _does_nothing(item)] for items in (a, b))
+        return len(a) == len(b) and all(map(_is_same, a, b))
+    return a == b
 
 
-class _Normalise(ast.NodeTransformer):
-    def visit_Expr(self, node):
-        """Drop docstrings, also those below attributes, and other constants on their own."""
-        return None if isinstance(node.value, ast.Constant) else self.generic_visit(node)
-
-    def _function(self, node):
-        node.returns = None
-        return self.generic_visit(node)
-
-    visit_FunctionDef = visit_AsyncFunctionDef = _function
-
-    def visit_arg(self, node):
-        node.annotation = None
-        return node
-
-    def visit_If(self, node):
-        name = node.test.attr if isinstance(node.test, ast.Attribute) else None
-        name = node.test.id if isinstance(node.test, ast.Name) else name
-        if name == "TYPE_CHECKING" and not node.orelse:
-            return None
-        return self.generic_visit(node)
+def _does_nothing(node: object) -> bool:
+    """Docstrings, also those below attributes, other lone constants, and imports for types."""
+    if isinstance(node, ast.Expr):
+        return isinstance(node.value, ast.Constant)
+    if isinstance(node, ast.If) and not node.orelse:
+        test = node.test
+        name = test.attr if isinstance(test, ast.Attribute) else getattr(test, "id", None)
+        return name == "TYPE_CHECKING"
+    return False
 
 
 def _is_docstring(node: ast.stmt | None) -> bool:
@@ -107,32 +106,34 @@ def names(source: bytes) -> Names:
         return Names(frozenset(), {})
     bound: set[str] = set()
     used: dict[str, list[int]] = {}
-    for scope, node in _scoped_nodes(tree, "", ""):
+    # Each node waits here with the outermost function and the classes that it is in.
+    waiting: list[tuple[ast.AST, str, str]] = [(tree, "", "")]
+    while waiting:
+        parent, scope, owner = waiting.pop()
         prefix = f"{scope}:" if scope else ""
-        if isinstance(node, ast.Global):
-            bound.update(node.names)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            used.setdefault(prefix + node.id, []).append(node.lineno)
-        elif name := _bound_name(node):
-            bound.add(prefix + name)
+        for node in ast.iter_child_nodes(parent):
+            if isinstance(node, ast.Name):
+                if isinstance(node.ctx, ast.Load):
+                    used.setdefault(prefix + node.id, []).append(node.lineno)
+                elif isinstance(node.ctx, ast.Store):
+                    bound.add(prefix + node.id)
+                continue
+            if isinstance(node, ast.Global):
+                bound.update(node.names)
+            elif name := _bound_name(node):
+                bound.add(prefix + name)
+            if not node._fields:  # operators and the like
+                continue
+            if scope or not isinstance(node, DEFINITIONS):
+                waiting.append((node, scope, owner))
+            elif isinstance(node, ast.ClassDef):
+                waiting.append((node, "", f"{owner}{node.name}."))
+            else:
+                waiting.append((node, owner + node.name, owner))
     return Names(frozenset(bound), used)
 
 
-def _scoped_nodes(node: ast.AST, scope: str, owner: str) -> Iterator[tuple[str, ast.AST]]:
-    """Every node, with the name of the outermost function that it is in."""
-    for child in ast.iter_child_nodes(node):
-        yield scope, child
-        if scope or not isinstance(child, DEFINITIONS):
-            yield from _scoped_nodes(child, scope, owner)
-        elif isinstance(child, ast.ClassDef):
-            yield from _scoped_nodes(child, "", f"{owner}{child.name}.")
-        else:
-            yield from _scoped_nodes(child, owner + child.name, owner)
-
-
 def _bound_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-        return node.id
     if isinstance(node, ast.arg):
         return node.arg
     if isinstance(node, ast.alias):
