@@ -1,0 +1,106 @@
+"""Thin wrappers around the git command line, and throwaway worktrees."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+# If revertest runs inside a git hook, these point every git call at the wrong repository.
+GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX")
+
+
+class GitError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    path: str
+    old_path: str
+    status: str  # A, M, D, R, ...
+    is_regular: bool = True  # False for symbolic links and submodules
+
+
+def git(repo: Path, *args: str) -> bytes:
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS}
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env)
+    if result.returncode != 0:
+        message = result.stderr.decode(errors="replace").strip()
+        raise GitError(f"git {args[0]} failed: {message}")
+    return result.stdout
+
+
+def repo_root(start: Path) -> Path:
+    return Path(git(start, "rev-parse", "--show-toplevel").decode().rstrip("\n"))
+
+
+def resolve(repo: Path, ref: str) -> str:
+    output = git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    return output.decode().strip()
+
+
+def default_base(repo: Path) -> str:
+    for ref in ("origin/HEAD", "origin/main", "origin/master", "main", "master"):
+        try:
+            resolve(repo, ref)
+        except GitError:
+            continue
+        return ref
+    raise GitError("could not guess a base branch; pass one, such as `revertest check main`")
+
+
+def merge_base(repo: Path, base: str, head: str) -> str:
+    return git(repo, "merge-base", base, head).decode().strip()
+
+
+def snapshot_uncommitted(repo: Path) -> str:
+    """Return a commit that holds the uncommitted changes, without touching the checkout."""
+    commit = git(repo, "stash", "create").decode().strip()
+    if not commit:
+        raise GitError("there are no uncommitted changes to tracked files")
+    return commit
+
+
+def changed_files(repo: Path, base: str, head: str) -> list[ChangedFile]:
+    raw = git(repo, "diff", "--raw", "-z", "-M", base, head).decode(errors="surrogateescape")
+    fields = iter(raw.split("\0"))
+    files = []
+    for entry in fields:  # ":100644 100644 bcd1234 0123456 M", then one path, or two if renamed
+        if not entry:
+            break
+        _, new_mode, _, _, status = entry.split(" ")
+        old = next(fields)
+        new = next(fields) if status[0] in "RC" else old
+        regular = new_mode.startswith("100") or status[0] == "D"
+        files.append(ChangedFile(new, old, status[0], regular))
+    return files
+
+
+def file_diff(repo: Path, base: str, head: str, file: ChangedFile) -> bytes:
+    paths = [file.path] if file.path == file.old_path else [file.old_path, file.path]
+    literal = [f":(top,literal){p}" for p in paths]
+    return git(
+        repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+        base, head, "--", *literal,
+    )  # fmt: skip
+
+
+@contextmanager
+def worktree(repo: Path, commit: str) -> Iterator[Path]:
+    """Check `commit` out into a temporary folder, and remove it afterwards."""
+    parent = Path(tempfile.mkdtemp(prefix="revertest-"))
+    tree = parent / repo.name
+    try:
+        # core.hooksPath: a post-checkout hook of the user's has no business running here.
+        git(repo, "-c", f"core.hooksPath={os.devnull}", "worktree", "add", "--detach", "--quiet",
+            str(tree), commit)  # fmt: skip
+        yield tree
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+        git(repo, "worktree", "prune")

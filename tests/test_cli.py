@@ -1,0 +1,140 @@
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from revertest import cli, demo
+
+UNITTEST = f"{shlex.quote(sys.executable)} -m unittest"
+PROVEN = demo.CANNED_TESTS[1]
+
+
+@pytest.fixture
+def shop(tmp_path, monkeypatch):
+    repo = demo.make_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    return repo
+
+
+def test_check_reports_the_gap(shop, tmp_path, capsys):
+    files = tmp_path / "r.json", tmp_path / "r.md"
+    code = cli.main(["check", "HEAD~1", "--test", UNITTEST, "--strict",
+                     "--json", str(files[0]), "--markdown", str(files[1])])  # fmt: skip
+    assert code == 1
+    output = capsys.readouterr()
+    assert "UNNOTICED" in output.out and "shop.py:15-19" in output.out
+    assert "3 of 4 probed changes are noticed by the tests (1 unnoticed)." in output.out
+    assert "[4/4]" in output.err
+    report = json.loads(files[0].read_text())
+    assert [r["verdict"] for r in report["results"]].count("unnoticed") == 1
+    assert "```diff\n+def shipping(amount):" in files[1].read_text()
+
+
+def test_list_runs_nothing(shop, capsys):
+    assert cli.main(["check", "HEAD~1", "--list", "--test", "exit 1"]) == 0
+    assert "shop.py:15-19  empty the new function shipping()" in capsys.readouterr().out
+
+
+def test_uncommitted_changes(shop, capsys):
+    (shop / "shop.py").write_text(demo.AFTER.replace("return 8", "return 9"))
+    assert cli.main(["check", "HEAD", "--uncommitted", "--list", "--test", "x"]) == 0
+    assert capsys.readouterr().out == "shop.py:19  put the old code back\n"
+
+
+def test_base_and_test_command_are_guessed(shop, capsys):
+    git = ["git", "-C", str(shop)]
+    subprocess.run([*git, "checkout", "--quiet", "-b", "feature"], check=True)
+    subprocess.run([*git, "branch", "--force", "main", "HEAD~1"], check=True)
+    (shop / "pyproject.toml").touch()
+    assert cli.main(["check", "--list"]) == 0
+    assert "shop.py:15-19" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [
+        ("Cargo.toml", "cargo test"),
+        ("go.mod", "go test ./..."),
+        ("package.json", "npm test"),
+        ("pyproject.toml", "python -m pytest -q -x"),
+    ],
+)
+def test_guessed_test_commands(tmp_path, name, command):
+    (tmp_path / name).touch()
+    assert cli.guess_test_command(tmp_path) == command
+
+
+def test_nothing_to_check(shop, capsys):
+    assert cli.main(["check", "HEAD", "--test", "true"]) == 2
+    assert "nothing to check" in capsys.readouterr().err
+
+
+def test_unknown_test_command(shop, capsys):
+    assert cli.main(["check", "HEAD~1"]) == 2
+    assert "--test" in capsys.readouterr().err
+
+
+def test_wrong_copy_is_pointed_out(shop, capsys):
+    assert cli.main(["check", "HEAD~1", "--test", "true"]) == 0
+    assert "installed copy" in capsys.readouterr().out
+
+
+def test_prove_needs_a_key_before_it_runs_anything(shop, capsys):
+    assert cli.main(["prove", "HEAD~1", "--test", "exit 1"]) == 2
+    assert "XAI_API_KEY is not set" in capsys.readouterr().err
+
+
+def test_dry_run_shows_the_request_without_a_key(shop, capsys):
+    assert cli.main(["prove", "HEAD~1", "--test", UNITTEST, "--dry-run"]) == 0
+    output = capsys.readouterr().out
+    assert "would send for shop.py:15-19" in output
+    assert "You write one missing regression test" in output
+
+
+def test_prove_saves_only_proven_tests(shop, monkeypatch, capsys):
+    """The whole path with a stand-in for the API: one weak answer, then a good one."""
+    answers = iter(demo.CANNED_TESTS)
+    monkeypatch.setenv("XAI_API_KEY", "test-key")
+    monkeypatch.setattr(cli.GrokClient, "ask", lambda *args: vars(next(answers)))
+    assert cli.main(["prove", "HEAD~1", "--test", UNITTEST]) == 0
+    assert "PROVEN  shop.py:15-19" in capsys.readouterr().out
+    assert (shop / ".revertest" / PROVEN.path).read_text() == PROVEN.code
+
+
+def test_saved_tests_do_not_overwrite_each_other(tmp_path):
+    from revertest.probes import Probe
+    from revertest.prove import Attempt, Proof
+
+    probe = Probe("m.py", "revert", "1", "", "", b"")
+    proofs = [Proof(probe, "proven", [Attempt(PROVEN, "")]) for _ in range(2)]
+    cli.save_tests(tmp_path, proofs)
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "test_shipping.py",
+        "test_shipping_2.py",
+    ]
+
+
+def test_worktrees_are_removed_when_the_run_is_cancelled(shop):
+    command = [sys.executable, "-m", "revertest", "check", "HEAD~1", "--test", "sleep 30"]
+    env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1])}
+    process = subprocess.Popen(command, env=env, stderr=subprocess.DEVNULL)
+    listing = ["git", "worktree", "list"]
+    deadline = time.monotonic() + 20
+    while subprocess.check_output(listing).count(b"\n") < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.5)
+    process.terminate()
+    assert process.wait(timeout=10) == 128 + signal.SIGTERM
+    assert subprocess.check_output(listing).count(b"\n") == 1
+
+
+def test_demo_runs(capsys):
+    assert cli.main(["demo"]) == 0
+    assert "attempt 2 proven" in capsys.readouterr().out

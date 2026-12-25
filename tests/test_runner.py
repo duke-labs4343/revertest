@@ -1,0 +1,164 @@
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from revertest.git import worktree
+from revertest.probes import build_plan
+from revertest.runner import Settings, SetupError, check, run_command
+
+PYTHON = f'"{sys.executable}"'
+
+BEFORE = "def add(a, b):\n    return a + b\n\n\ndef size(n):\n    return n\n"
+AFTER = "def add(a, b):\n    return b + a + 0\n\n\ndef size(n):\n    return n * 1024\n"
+TEST = """\
+import unittest
+import m
+
+
+class T(unittest.TestCase):
+    def test(self):
+        {}
+"""
+
+
+def verdicts(repo, before, after, settings):
+    base = repo.commit(before)
+    head = repo.commit(after)
+    plan = build_plan(repo.path, base, head)
+    results = check(repo.path, head, plan.probes, settings)
+    return {result.probe.location: result.verdict for result in results}
+
+
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_verdicts(repo, unittest_settings, jobs):
+    unittest_settings.jobs = jobs
+    before = {"m.py": BEFORE, "unused.py": "a = 1\nb = 1\nc = 1\n"}
+    after = {
+        "m.py": AFTER,
+        "unused.py": "a = 2\nb = 1\nc = 2\n",
+        "test_m.py": TEST.format("self.assertEqual(m.size(1), 1024); m.add(1, 2)"),
+    }
+    assert verdicts(repo, before, after, unittest_settings) == {
+        "m.py:2": "unnoticed",
+        "m.py:6": "noticed",
+        "unused.py:1": "not loaded",
+        "unused.py:3": "not loaded",
+    }
+
+
+def test_checkout_is_left_alone(repo, unittest_settings):
+    before = {"m.py": BEFORE, "test_m.py": TEST.format("m.size(1)")}
+    repo.commit(before)
+    repo.commit({"m.py": AFTER})
+    repo.write({"m.py": "work in progress\n", "untracked.txt": "mine\n"})
+    head = repo.git("rev-parse", "HEAD")
+    plan = build_plan(repo.path, "HEAD~1", "HEAD")
+    check(repo.path, "HEAD", plan.probes, unittest_settings)
+    assert (repo.path / "m.py").read_text() == "work in progress\n"
+    assert repo.git("status", "--porcelain") == "M m.py\n?? untracked.txt"
+    assert repo.git("rev-parse", "HEAD") == head
+    assert len(repo.git("worktree", "list").splitlines()) == 1
+
+
+def test_failing_tests_stop_the_run(repo, unittest_settings):
+    broken = {"m.py": AFTER, "test_m.py": TEST.format("self.fail('no')")}
+    with pytest.raises(SetupError, match="already fail"):
+        verdicts(repo, {"m.py": BEFORE}, broken, unittest_settings)
+
+
+@pytest.mark.parametrize("command", [f"{PYTHON} -m unittest", f"{PYTHON} -m pytest -q"])
+def test_tests_that_cannot_start_prove_nothing(repo, command):
+    before = {"m.py": "x = 1\n"}
+    after = {
+        "m.py": "x = 1\nLIMIT = 5\n",
+        "test_m.py": TEST.replace("import m\n", "from m import LIMIT\n").format("pass"),
+    }
+    assert verdicts(repo, before, after, Settings(command)) == {"m.py:2": "inconclusive"}
+
+
+def test_removing_a_new_file_only_shows_whether_it_is_needed(repo):
+    command = f"{PYTHON} -c \"open('used.js')\""
+    after = {"used.js": "a();\n", "unused.js": "b();\n"}
+    assert verdicts(repo, {"x": ""}, after, Settings(command)) == {
+        "used.js:1": "inconclusive",
+        "unused.js:1": "not loaded",
+    }
+
+
+def test_endless_loop_counts_as_noticed(repo):
+    before = {"m.py": "while True:\n    pass\n"}
+    after = {"m.py": "while False:\n    pass\n"}
+    settings = Settings(f"{PYTHON} m.py", timeout=2)
+    assert verdicts(repo, before, after, settings) == {"m.py:1": "noticed"}
+
+
+def test_same_size_edits_are_not_hidden_by_cached_bytecode(repo, unittest_settings):
+    names = [f"f{i}" for i in range(6)]
+    before = {"m.py": "\n\n\n".join(f"def {n}():\n    return 1" for n in names) + "\n"}
+    checks = "; ".join(f"self.assertEqual(m.{n}(), 2)" for n in names)
+    after = {
+        "m.py": before["m.py"].replace("return 1", "return 2"),
+        "test_m.py": TEST.format(checks),
+    }
+    assert set(verdicts(repo, before, after, unittest_settings).values()) == {"noticed"}
+
+
+def test_setup_and_links_reach_the_temporary_checkout(repo):
+    repo.commit({"m.py": "x = 1\n", ".gitignore": "deps\n"})
+    repo.commit({"m.py": "x = 2\n"})
+    repo.write({"deps/lib.txt": "x"})
+    settings = Settings(
+        test_command=f"{PYTHON} -c \"open('deps/lib.txt'); open('made')\"",
+        setup_command=f"{PYTHON} -c \"open('made', 'w')\"",
+        links=["deps"],
+    )
+    plan = build_plan(repo.path, "HEAD~1", "HEAD")
+    results = check(repo.path, "HEAD", plan.probes, settings)
+    assert [result.verdict for result in results] == ["not loaded"]
+    assert (repo.path / "deps/lib.txt").exists()
+    assert not (repo.path / "made").exists()
+
+
+def test_missing_link_and_failing_setup_are_reported(repo):
+    repo.commit({"m.py": "x = 1\n"})
+    repo.commit({"m.py": "x = 2\n"})
+    plan = build_plan(repo.path, "HEAD~1", "HEAD")
+    with pytest.raises(SetupError, match="no such path"):
+        check(repo.path, "HEAD", plan.probes, Settings("true", links=["nope"]))
+    with pytest.raises(SetupError, match="setup command failed"):
+        check(repo.path, "HEAD", plan.probes, Settings("true", setup_command="exit 3"))
+
+
+def test_api_key_is_hidden_from_the_tests(tmp_path, monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "secret-value")
+    monkeypatch.setenv("OTHER", "visible")
+    names = "'XAI_API_KEY', 'OTHER'"
+    code = f"import os; print([os.environ.get(name) for name in ({names})])"
+    assert run_command(f'{PYTHON} -c "{code}"', tmp_path).output == "[None, 'visible']\n"
+
+
+def test_timeout_also_stops_grandchildren(tmp_path):
+    child = "import time, pathlib; time.sleep(3); pathlib.Path('late').touch()"
+    (tmp_path / "child.py").write_text(child)
+    (tmp_path / "parent.py").write_text(
+        "import subprocess, sys; subprocess.run([sys.executable, 'child.py'])"
+    )
+    started = time.monotonic()
+    result = run_command(f"{PYTHON} parent.py", tmp_path, timeout=1)
+    assert result.timed_out and not result.passed
+    assert time.monotonic() - started < 2.5
+    time.sleep(3)
+    assert not (tmp_path / "late").exists()
+
+
+def test_worktree_ignores_hooks(repo):
+    commit = repo.commit({"a": "1"})
+    hook = repo.path / ".git/hooks/post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch {repo.path}/hook-ran\n")
+    hook.chmod(0o755)
+    with worktree(repo.path, commit) as tree:
+        assert (Path(tree) / "a").exists()
+    assert not (repo.path / "hook-ran").exists()
