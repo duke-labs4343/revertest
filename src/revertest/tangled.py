@@ -66,9 +66,12 @@ def companions(
     """
     found: list[Hunk] = []
     new = names(content)
+    before = names(revert_all(content, [hunk, *others]))
     while True:
         old = names(revert_all(content, [hunk, *found]))
-        broken = old.undefined - new.undefined
+        # A variable can lose its definition and then hit something else with the same name.
+        lost = {name for name in old.used if name in new.bound | before.bound} - old.bound
+        broken = lost | (old.undefined - new.undefined)
         lines = {_in_new_file(line, [hunk, *found]) for name in broken for line in old.used[name]}
         unused = old.unused - new.unused
         more = []
@@ -77,9 +80,10 @@ def companions(
                 continue
             needed = any(other.new_index < line <= other.new_end_index for line in lines if line)
             if not needed and (broken or unused):
-                without = names(revert(content, other))
-                needed = any(without.defines(name) and not new.defines(name) for name in broken)
-                needed = needed or bool(unused & new.bound - without.bound)
+                bound = names(revert(content, other)).bound
+                back = bound - new.bound
+                needed = bool(unused & new.bound - bound)
+                needed |= any(name in back or name.rpartition(":")[2] in back for name in broken)
             if needed:
                 more.append(other)
         if not more:

@@ -105,25 +105,41 @@ def names(source: bytes) -> Names:
     tree = parse(source)
     if tree is None:
         return Names(frozenset(), {})
-    used: dict[str, list[int]] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            used.setdefault(node.id, []).append(node.lineno)
-    return Names(frozenset(_bound_names(tree)), used)
-
-
-def _bound_names(tree: ast.Module) -> set[str]:
     bound: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            bound.add(node.id)
-        elif isinstance(node, ast.arg):
-            bound.add(node.arg)
-        elif isinstance(node, ast.alias):
-            bound.add((node.asname or node.name).split(".")[0])
-        elif isinstance(node, (*DEFINITIONS, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
-            bound.add(node.name or "")
-    return bound
+    used: dict[str, list[int]] = {}
+    for scope, node in _scoped_nodes(tree, "", ""):
+        prefix = f"{scope}:" if scope else ""
+        if isinstance(node, ast.Global):
+            bound.update(node.names)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            used.setdefault(prefix + node.id, []).append(node.lineno)
+        elif name := _bound_name(node):
+            bound.add(prefix + name)
+    return Names(frozenset(bound), used)
+
+
+def _scoped_nodes(node: ast.AST, scope: str, owner: str) -> Iterator[tuple[str, ast.AST]]:
+    """Every node, with the name of the outermost function that it is in."""
+    for child in ast.iter_child_nodes(node):
+        yield scope, child
+        if scope or not isinstance(child, DEFINITIONS):
+            yield from _scoped_nodes(child, scope, owner)
+        elif isinstance(child, ast.ClassDef):
+            yield from _scoped_nodes(child, "", f"{owner}{child.name}.")
+        else:
+            yield from _scoped_nodes(child, owner + child.name, owner)
+
+
+def _bound_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        return node.id
+    if isinstance(node, ast.arg):
+        return node.arg
+    if isinstance(node, ast.alias):
+        return (node.asname or node.name).split(".")[0]
+    if isinstance(node, (*DEFINITIONS, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return node.name
+    return None
 
 
 def only_definitions(block: bytes, imports: bool = False) -> bool:
@@ -141,7 +157,7 @@ def only_leftovers(block: bytes, new: bytes) -> bool:
     Values that call something are not counted, because the call itself may have mattered.
     """
     tree = parse(block)
-    used = names(new).used
+    used = {name.rpartition(":")[2] for name in names(new).used}
     return tree is not None and all(
         isinstance(node, (*DEFINITIONS, ast.Import, ast.ImportFrom))
         or _is_docstring(node)
@@ -150,7 +166,7 @@ def only_leftovers(block: bytes, new: bytes) -> bool:
     )
 
 
-def _is_unread_variable(node: ast.stmt, used: dict[str, list[int]]) -> bool:
+def _is_unread_variable(node: ast.stmt, used: set[str]) -> bool:
     if isinstance(node, ast.Assign):
         targets = node.targets
     elif isinstance(node, ast.AnnAssign):

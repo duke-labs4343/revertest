@@ -145,6 +145,14 @@ def test_removed_definitions_are_skipped_but_removed_steps_are_not(repo):
     assert "only removes definitions" in plan.skipped[0].reason
 
 
+def test_a_renamed_variable_is_undone_everywhere_in_its_function(repo):
+    """Alone, `names.add` would find the function of the same name, and fail for that reason."""
+    before = "def names():\n    names = set()\n    x = 1\n    names.add(x)\n"
+    after = before.replace("names = ", "bound = ").replace("names.add", "bound.add")
+    plan = plan_for(repo, {"m.py": before}, {"m.py": after})
+    assert [probe.content.decode() for probe in plan.probes] == [before]
+
+
 def test_old_code_gets_its_old_import_back(repo):
     before = "import os\n\n\ndef f():\n    return os.sep\n"
     after = "\n\ndef f():\n    return '/'\n"
