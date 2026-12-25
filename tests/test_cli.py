@@ -75,9 +75,11 @@ def test_uncommitted_new_files_count_and_ignored_ones_do_not(repo, monkeypatch, 
     assert repo.git("status", "--porcelain") == before
 
 
-def test_no_uncommitted_changes(shop, capsys):
+def test_nothing_uncommitted_leaves_the_commits(shop, capsys):
+    assert cli.main(["check", "HEAD~1", "--uncommitted", "--list", "--test", "x"]) == 0
+    assert "shop.py:15-19" in capsys.readouterr().out
     assert cli.main(["check", "HEAD", "--uncommitted", "--test", "x"]) == 2
-    assert "there are no uncommitted changes" in capsys.readouterr().err
+    assert "nothing to check" in capsys.readouterr().err
 
 
 def test_a_second_look_at_one_gap_after_writing_its_test(shop, capsys):

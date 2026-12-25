@@ -139,6 +139,27 @@ def test_example_is_the_closest_test(repo):
     assert find_example_test(repo.path, "src/cart.go") is None
 
 
+def test_rust_tests_go_where_cargo_finds_them(repo):
+    files = {
+        "Cargo.toml": "",
+        "core/Cargo.toml": "",
+        "core/src/key.rs": "",
+        "core/src/tests.rs": "",
+    }
+    repo.commit({**files, "core/tests/all.rs": "", "tests/top.rs": ""})
+    probe = Probe("core/src/key.rs", "revert", "1", "", "", b"")
+    assert find_example_test(repo.path, probe.path) == "core/tests/all.rs"
+    assert "in: core/tests/ (Cargo" in first_messages(repo.path, probe, "x")[1]["content"]
+    assert path_problem(repo.path, probe, "core/tests/key_order.rs") is None
+    for path in (
+        "tests/key.rs",
+        "core/src/key_test.rs",
+        "core/tests/deep/key.rs",
+        "core/tests/a.py",
+    ):
+        assert "directly in core/tests/" in path_problem(repo.path, probe, path)
+
+
 def test_long_file_is_cut_around_the_probe():
     source = "".join(f"line {i}\n" for i in range(1, 20_001))
     text = _around(source, Probe("m.py", "revert", "15000-15002", "", "", b""))

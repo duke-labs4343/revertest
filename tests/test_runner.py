@@ -187,6 +187,12 @@ def test_rust_that_does_not_compile_proves_nothing():
     assert not could_not_run("cargo test", "test result: FAILED. 1 passed; 1 failed;\n", 101)
 
 
+def test_a_failing_test_that_stops_pytest_xdist_counts():
+    output = "!!! xdist.dsession.Interrupted: stopping after 1 failures !!!\n{} in 0.31s\n"
+    assert not could_not_run("pytest -x -n 2", output.format("1 failed, 7 passed"), 2)
+    assert could_not_run("pytest -x -n 2", output.format("1 error"), 2)
+
+
 def could_not_run(command, output, exit_code=1):
     workspace = Workspace(Path(), Settings(command))
     return workspace.could_not_run(RunResult(exit_code, 0.1, output), "src/m.js")

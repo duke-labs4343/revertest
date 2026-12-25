@@ -31,7 +31,7 @@ revertest check --uncommitted --list
 
 - With no base branch, it compares with the main branch. If the user named a base, put it after
   `check`.
-- `--uncommitted` includes work that is not committed yet. Leave it out if there is none.
+- `--uncommitted` includes work that is not committed yet, new files too.
 
 The tests run once for each part, so look at the number of parts and at how long the tests take. If
 that is more than a few minutes, narrow the test command to the tests that matter for this change,

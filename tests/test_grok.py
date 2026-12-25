@@ -1,10 +1,11 @@
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from revertest.grok import GrokClient, GrokError, output_text
+from revertest.grok import GrokClient, GrokError, keep_alive, output_text
 
 SCHEMA = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -121,6 +122,14 @@ def test_a_timeout_is_not_retried_because_the_first_try_may_cost_money(server, c
         client.ask(MESSAGES, "thing", SCHEMA)
     release.set()
     assert len(server.requests) == 1
+
+
+def test_silent_connections_are_kept_alive():
+    with socket.socket() as sock:
+        keep_alive(sock)
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == 60
 
 
 def test_the_answer_can_be_limited(server):

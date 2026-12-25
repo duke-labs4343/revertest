@@ -6,8 +6,10 @@ Structured outputs: https://docs.grok.com/developers/model-capabilities/text/str
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -41,6 +43,30 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _Connection(http.client.HTTPSConnection):
+    """Nothing is sent while Grok thinks, and some networks drop a connection that is silent for
+    four minutes, without telling either side. GitHub's runners are on one. Keepalives prevent it.
+    """
+
+    def connect(self) -> None:
+        super().connect()
+        keep_alive(self.sock)
+
+
+def keep_alive(sock: socket.socket) -> None:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    # Seconds of silence before the first one, and between them. macOS has its own name for it.
+    idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)
+    for option in (idle, getattr(socket, "TCP_KEEPINTVL", None)):
+        if option is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, option, 60)
+
+
+class _KeepAlive(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_Connection, request, context=self._context)
+
+
 @dataclass
 class GrokClient:
     api_key: str = field(repr=False)
@@ -57,7 +83,7 @@ class GrokClient:
         url = urllib.parse.urlsplit(self.base_url)
         if url.scheme != "https" and url.hostname not in LOOPBACK:
             raise GrokError(f"refusing to send an API key to {self.base_url} without https")
-        handlers: list[urllib.request.BaseHandler] = [_NoRedirects()]
+        handlers: list[urllib.request.BaseHandler] = [_NoRedirects(), _KeepAlive()]
         if url.hostname in LOOPBACK:
             handlers.append(urllib.request.ProxyHandler({}))
         self._opener = urllib.request.build_opener(*handlers)

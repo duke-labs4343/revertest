@@ -111,10 +111,13 @@ class GrokWriter:
 def first_messages(tree: Path, probe: Probe, test_command: str) -> list[dict]:
     source = (tree / probe.path).read_text(errors="replace")
     example = find_example_test(tree, probe.path)
-    folder = PurePosixPath(example).parent if example else PurePosixPath("tests")
+    folder = cargo_tests(tree, probe.path)
+    place = f"{folder}/ (Cargo runs each file there as a crate of its own, with the public API)"
+    if folder is None:
+        place = f"{PurePosixPath(example).parent if example else 'tests'}/"
     parts = [
         f"Test command: {test_command}",
-        f"Put the new test file in: {folder}/",
+        f"Put the new test file in: {place}",
         f"Changed file: {probe.path}",
         f"To check the change, the tool will {probe.title} (lines {probe.label}).",
         _block("The part that no test notices", probe.diff),
@@ -145,14 +148,24 @@ def _around(source: str, probe: Probe) -> str:
     return f"[cut to the part around line {line}]\n{source[start : start + SOURCE_LIMIT]}"
 
 
+def cargo_tests(tree: Path, source_path: str) -> PurePosixPath | None:
+    """Where Cargo finds test files by itself. Any other new file would need a `mod` line."""
+    if not source_path.endswith(".rs"):
+        return None
+    folders = PurePosixPath(source_path).parents
+    crate = next((folder for folder in folders if (tree / folder / "Cargo.toml").exists()), None)
+    return crate / "tests" if crate is not None else None
+
+
 def find_example_test(tree: Path, source_path: str) -> str | None:
     """The existing test file whose name is closest to the changed file's name."""
     source = PurePosixPath(source_path)
+    folder = cargo_tests(tree, source_path)
     tracked = git(tree, "ls-files", "-z").decode(errors="surrogateescape").split("\0")
     candidates = [
         path
         for path in tracked
-        if classify.has_test_name(path)
+        if (classify.has_test_name(path) or PurePosixPath(path).parent == folder)
         and PurePosixPath(path).suffix == source.suffix
         and (tree / path).is_file()
         and not (tree / path).is_symlink()
@@ -161,7 +174,8 @@ def find_example_test(tree: Path, source_path: str) -> str | None:
     def rank(path: str) -> tuple:
         same_name = source.stem.strip("_").lower() in PurePosixPath(path).stem.lower()
         shared = sum(a == b for a, b in zip(source.parts, PurePosixPath(path).parts, strict=False))
-        return (not same_name, -shared, len(path), path)
+        elsewhere = folder is not None and PurePosixPath(path).parent != folder
+        return (elsewhere, not same_name, -shared, len(path), path)
 
     return min(candidates, key=rank, default=None)
 
@@ -173,7 +187,12 @@ def path_problem(tree: Path, probe: Probe, path: str) -> str | None:
         return "path must be relative to the repository and stay inside it"
     if any(part.startswith(".") for part in pure.parts):
         return "path must not contain hidden files or folders"
-    if not classify.has_test_name(path) or pure.suffix != PurePosixPath(probe.path).suffix:
+    folder = cargo_tests(tree, probe.path)
+    if folder and (pure.parent != folder or pure.suffix != ".rs"):
+        return f"path must be a .rs file directly in {folder}/, where Cargo finds it"
+    if not folder and (
+        not classify.has_test_name(path) or pure.suffix != PurePosixPath(probe.path).suffix
+    ):
         return "path must be a test file in the same language, named the way the project does"
     target = tree / pure
     if target.exists() or target.is_symlink():

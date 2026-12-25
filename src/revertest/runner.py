@@ -30,6 +30,8 @@ SECRET_VARS = ("XAI_API_KEY",)
 CANARY = b"(((( revertest canary: this file is broken on purpose\n"
 # pytest: 1 means that tests ran and failed; 2 to 5 mean that they could not run at all.
 PYTEST_DID_NOT_RUN = (2, 3, 4, 5)
+# With pytest-xdist, -x ends in 2 as well. The last line then tells failed tests from errors.
+XDIST_FOUND_A_FAILURE = re.compile(r"xdist.*stopping after \d+ failures.*\n.*\b\d+ failed\b")
 # unittest reports a test module that cannot be imported as if it were a failing test.
 UNITTEST_DID_NOT_RUN = "unittest.loader._FailedTest"
 # go test names each package that does not compile, and carries on with the others.
@@ -160,7 +162,7 @@ class Workspace:
         """
         uses_pytest = re.search(r"\bpytest\b", self.command) is not None
         if uses_pytest and result.exit_code in PYTEST_DID_NOT_RUN:
-            return True
+            return not XDIST_FOUND_A_FAILURE.search(result.output)
         if GO_DID_NOT_BUILD.search(result.output) and not GO_TEST_FAILED.search(result.output):
             return True
         if CARGO_DID_NOT_BUILD.search(result.output):

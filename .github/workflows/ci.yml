@@ -25,6 +25,19 @@ jobs:
       - run: python -m pytest -q
       - run: revertest demo
 
+  # The plugin, in the real Grok Build, with a scripted model. This needs no API key either.
+  grok-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: npm install -g @xai-official/grok@1.0.116
+      - run: pip install -e ".[dev]"
+      - run: grok --version
+      - run: python -m pytest -v tests/test_grok_build.py
+
   # The project checks its own pull requests. This needs no API key.
   revertest:
     if: github.event_name == 'pull_request'

@@ -77,7 +77,8 @@ def merge_base(repo: Path, base: str, head: str) -> str:
 def snapshot_uncommitted(repo: Path) -> str:
     """Return a commit that holds the uncommitted changes, without touching the checkout.
 
-    New files count too, unless git ignores them. `git stash create` would leave them out.
+    That is HEAD if there are none. New files count too, unless git ignores them, which is why this
+    does not use `git stash create`.
     """
     with tempfile.TemporaryDirectory(prefix="revertest-") as folder:
         index = Path(folder) / "index"
@@ -87,7 +88,7 @@ def snapshot_uncommitted(repo: Path) -> str:
         git(repo, "add", "--all", index=index)
         tree = git(repo, "write-tree", index=index).decode().strip()
     if tree == git(repo, "rev-parse", "HEAD^{tree}").decode().strip():
-        raise GitError("there are no uncommitted changes")
+        return resolve(repo, "HEAD")
     # The commit is never on a branch, so it must not depend on the user's git identity.
     who = ["-c", "user.name=revertest", "-c", "user.email=revertest@localhost"]
     return git(repo, *who, "commit-tree", tree, "-p", "HEAD", "-m", "snapshot").decode().strip()
